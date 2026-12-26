@@ -1,4 +1,3 @@
-```java
 package com.example.SARVAM_AI_HACK.config;
 
 import com.example.SARVAM_AI_HACK.security.JwtAuthenticationFilter;
@@ -42,10 +41,8 @@ public class SecurityConfig {
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
-
         CorsConfiguration configuration = new CorsConfiguration();
 
-        // Allow this application's Vercel deployments
         configuration.setAllowedOriginPatterns(
                 List.of("https://wastetrade-*.vercel.app")
         );
@@ -55,11 +52,8 @@ public class SecurityConfig {
         );
 
         configuration.setAllowedHeaders(List.of("*"));
-
         configuration.setExposedHeaders(List.of("Authorization"));
-
         configuration.setAllowCredentials(true);
-
         configuration.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source =
@@ -71,7 +65,9 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http)
+            throws Exception {
+
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
@@ -98,4 +94,3 @@ public class SecurityConfig {
                 .build();
     }
 }
-```
