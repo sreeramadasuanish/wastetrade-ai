@@ -1,806 +1,419 @@
-# WasteTrade AI — Architecture and design specification
+# WasteTrade AI — Application architecture
 
-## 1. Project overview and design decisions
+This is the implementation reference for the local E7 candidate based on working tree `530947c`. The [corrective plan](WASTETRADE_AI_IMPLEMENTATION_MASTER_PLAN.md) and [enhancement plan](WASTETRADE_AI_ENHANCEMENT_PLAN.md) retain decision history, evidence and outstanding gates. Where an earlier proposal differs from the current code, use the contracts below. Calendar and live behavior described here requires the evaluation configuration in §15. Production approval is outstanding.
 
-WasteTrade connects industrial suppliers, buyers and recyclers for metal, plastic, textile and paper exchanges. A user can both supply and buy. Java owns all business decisions. AI helps people enter and understand information. Every draft remains editable until the user explicitly publishes it.
+## 1. Purpose and boundaries
 
-Use one Spring Boot application, one PostgreSQL database and a separately built React client. Start with six tables. One user belongs to one business, and a business can have several users. Business membership is assigned through an approved onboarding process. A business owns listings and requirements. Offers retain immutable terms as revisions. Deals reference accepted offers. No separate inventory, matching, dashboard or translation tables are needed.
+WasteTrade connects businesses that have industrial waste with businesses that can reuse it. One account can supply and buy. A supplier publishes stock in a defined unit and a buyer describes demand. The marketplace shows discoverable stock. Matching ranks compatible listings. Participants negotiate quantity and price, then confirm, cancel or complete a trade. Confirmed deals reserve stock and completed deals consume it. The application records those agreements without processing money or arranging shipping.
 
-Scope assumptions include one currency (INR), prices per selected unit, and one material unit per listing. Business membership across multiple companies and multi-currency trading are outside this initial design. Quantity comparisons require the same unit or an explicitly defined exact conversion. Never convert mass to volume without a known conversion.
+| Actor | Scope |
+|---|---|
+| Visitor | Register a business/account or sign in |
+| Active USER | Manage own business resources, discover stock, review matches, negotiate as buyer or supplier and view participant history |
+| Second member | Shares the same business inventory and negotiation rights. Authorship remains attributable to individual users |
+| ADMIN | Also inspect platform statistics, users and listings, change account status and remove listings. Ordinary trade and requirement reads retain their own authorization checks |
 
-## 2. Overall architecture
+Business ownership and offer participation determine data access. Supplier and buyer tabs select a perspective. They do not change authority. AI assists transcription, translation, drafting and explanation. Users review proposals and the API validates every write.
+
+## 2. System and trust boundaries
 
 ```mermaid
 flowchart LR
-  UI[React client] --> API[Spring Web controllers]
-  API --> S[Business services]
-  S --> R[Spring Data repositories]
-  R --> DB[(PostgreSQL)]
-  API --> AI[AI integration service]
-  AI --> V[Saaras transcription]
-  AI --> T[Mayura translation]
-  AI --> L[Sarvam 105B drafting and explanations]
-  API --> FS[Image storage]
+    U[Phone, tablet or desktop] --> SPA[React SPA]
+    SPA -->|Bearer REST, JSON and multipart| API[Spring Boot MVC]
+    SPA -->|Authenticated fetch stream| Live[LiveUpdates]
+    API --> Sec[Spring Security and validation]
+    Sec --> S[Transactional services]
+    S --> R[JPA and Criteria queries]
+    R --> DB[(PostgreSQL)]
+    F[Flyway] --> DB
+    S -->|Image keys| FS[Private storage root]
+    S -->|After commit| Live
+    Live -->|Scoped invalidation| SPA
+    Sec --> AI[AiService and SarvamClient]
+    AI -->|Server key only| P[Sarvam APIs]
+    AI -->|Validate pair| S
 ```
 
-Controllers translate HTTP into DTOs. Services own transactions, state transitions and business rules. Repositories provide queries and locking. AI output returns to the client for review. Images use a configured persistent storage directory with backups and a database reference. A single image per listing keeps the initial schema small.
+The Vite SPA exchanges typed payloads with one Spring Boot service. PostgreSQL owns persistent trade state. Image bytes live outside the database. The API streams lightweight change hints from process memory. Clients query authorized data again, including after gaps. The design has no durable event broker, recommendation store, notification inbox or separate reservation service.
 
-## 3. Technology stack
+The backend uses Java 21, Maven, Spring Boot 4.2.1, Web MVC, Spring Security, Bean Validation, JPA/Hibernate, Flyway, PostgreSQL, JJWT and Lombok. The frontend uses React 19, TypeScript, Vite 6, React Router 7, Axios, Tailwind CSS 4 and Lucide. See `pom.xml`, `frontend/package.json` and `frontend/package-lock.json` for dependency resolution.
 
-Java 21, Spring Boot, Spring Web, Spring Data JPA, Spring Security, JWT, Jakarta Bean Validation, Flyway, PostgreSQL and Maven. React with TypeScript, Tailwind CSS, React Router and Axios. Use Vite for client development. Run PostgreSQL separately and configure application settings through the environment. Pin compatible dependency versions when implementation begins.
-
-## 4. Spring Boot package structure
+## 3. Project structure
 
 ```text
-com.example.SARVAM_AI_HACK
-  SarvamAiHackApplication
-  controller/ AuthController UserController BusinessController
-              ListingController RequirementController MarketplaceController
-              MatchController OfferController DealController
-              AiController AdminController
-  service/ UserService BusinessService ListingService RequirementService
-           MarketplaceService MatchingService OfferService DealService
-           DashboardService ImageService AdminService
-  repository/ UserRepository BusinessRepository ListingRepository
-              RequirementRepository OfferRepository DealRepository
-  entity/ User Business WasteListing BuyerRequirement Offer Deal
-          (shared domain enums as needed)
-  dto/ request and response records grouped by feature
-  security/ authentication integration
-  config/ application and HTTP client configuration
-  exception/ GlobalExceptionHandler and domain exceptions
-  validation/ reusable cross-field validation
-  ai/ SarvamClient SarvamProperties AiService and provider DTOs
-  util/ only shared pure functions when needed
+/
+  pom.xml  mvnw  mvnw.cmd  .mvn/       Maven project and wrapper
+  Dockerfile                            Maven build and Java 21 runtime
+  src/main/java/com/example/SARVAM_AI_HACK/
+    SarvamAiHackApplication.java         Boot entry, Clock and scheduling
+    HomeController.java                  root service response
+    config/                              SecurityConfig, CorsConfig
+    security/                            JWT filter, signing, principal, REST security errors
+    controller/                          HTTP endpoints in §6
+    dto/                                 wire requests, responses and common projections
+    validation/                          CoordinateValidator
+    entity/                              six mapped entities and lifecycle enums
+    repository/                          six repositories and TradeRef
+    service/                             domain, queries, storage and synchronization
+    ai/                                  AiService, SarvamClient, SarvamProperties
+    exception/                           domain errors and GlobalExceptionHandler
+  src/main/resources/
+    application.properties               process configuration
+    db/migration/                        V1 initial schema, V2 revision, V3 dates
+  src/test/java/com/example/SARVAM_AI_HACK/
+                                         JUnit, service tests and test clock
+  frontend/
+    index.html  vite.config.ts  tsconfig.json  vercel.json
+    package.json  package-lock.json
+    src/
+      main.tsx  App.tsx  index.css  vite-env.d.ts
+      routes/                            AppRoutes, ProtectedRoute, AdminRoute
+      layouts/                           AuthLayout, AppShell
+      context/                           AuthContext
+      pages/                             route screens in §4
+      components/                        shared controls, forms, cards and progress
+      services/                          typed API calls, request queues and live session
+      types/                             api, auth, trade, marketplace, matching,
+                                         negotiation, dashboard, admin, ai
+      utils/format.ts                    quantity and INR presentation
+  tests/                                 Node integration runners and Playwright journeys
+  target/                                generated builds and isolated test artifacts
 ```
 
-Resources contain application configuration and db/migration versioned SQL. Tests mirror the main package. Avoid interfaces for single implementations and keep package depth shallow.
+The DTO tree follows the exposed resources. `common` holds PageResponse, ErrorResponse, Eligibility, ConfirmRequest and the presence-aware DateInput. The `listing`, `requirement` and `marketplace` packages separate write requests, full responses, image results and ListingSummary. `match` distinguishes MatchResponse from DistinctMatchResponse. `offer` separates initial proposals, counters, single revisions and OfferHistoryResponse. `deal` and `dashboard` carry read models. `auth`, `user`, `business`, `admin` and `ai` define their own payloads. Keep external responses independent of JPA graphs.
 
-## 5. Backend responsibilities
+Keep deployment credentials, generated test clusters, browser dependencies and uploads out of source. Maven and npm have separate build roots. Playwright for the isolated runner is loaded from `target/stage1-browser/node_modules/playwright-core`, outside the SPA dependency tree.
 
-ListingService validates and manages listing lifecycle and ownership. RequirementService manages buyer needs. MatchingService computes deterministic scores from eligible listings. OfferService controls negotiation revisions. DealService creates and changes deals in transactions. DashboardService aggregates existing records. ImageService manages validated image references and cleanup. AdminService handles account and listing administration. Controllers delegate and return DTOs without exposing JPA entities. Pageable queries use an allowlist of sort fields and bounded page sizes.
+## 4. Frontend navigation and data ownership
 
-## 6. PostgreSQL schema
+`main.tsx` and `App.tsx` initialize the application. `AppRoutes` maps the following paths. Protected routes share one shell. The wildcard redirects to the home path.
 
-The following is the baseline Flyway migration. UUIDs are generated by the application. All timestamps are UTC instants. Enumerated strings are constrained in SQL and mapped consistently in Java. Business address and coordinates live on the business profile; listings and requirements can specify their own location.
+| URL | Page component | Responsibility |
+|---|---|---|
+| /login, /register | LoginPage, RegisterPage | AuthLayout and account entry |
+| / | HomePage | Signed-in starting point |
+| /profile, /businesses/:id | ProfilePage, BusinessDetailPage | Personal, company and supplier information |
+| /dashboard | DashboardPage | Supplier and buyer metrics, links and recent activity |
+| /marketplace | MarketplacePage | Search, filters and available stock |
+| /listings | MyListingsPage | Owner inventory and lifecycle actions |
+| /listings/new, /listings/:id/edit | ListingFormPage | Draft, dates, AI assistance and photo workflow |
+| /listings/:id | ListingDetailPage | Stock, supplier, details and permitted actions |
+| /requirements | MyRequirementsPage | Demand, coverage and pending threads |
+| /requirements/new, /requirements/:id/edit | RequirementFormPage | Demand editor and publication |
+| /matches | MatchesPage | Selected requirement or distinct supply across active demand |
+| /offers, /offers/:id | OffersPage, OfferHistoryPage | Filtered negotiation lists, thread revisions and actions |
+| /deals, /deals/:id | DealsPage, DealDetailPage | Agreements, confirmed actions and terminal history |
+| /admin | AdminPage | AdminRoute, moderation and statistics |
 
-```sql
-CREATE TABLE businesses (
-  id uuid PRIMARY KEY,
-  name varchar(160) NOT NULL,
-  address varchar(500) NOT NULL,
-  city varchar(100) NOT NULL,
-  state varchar(100) NOT NULL,
-  postal_code varchar(12) NOT NULL,
-  latitude numeric(9,6),
-  longitude numeric(9,6),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  CHECK ((latitude IS NULL) = (longitude IS NULL)),
-  CHECK (latitude BETWEEN -90 AND 90),
-  CHECK (longitude BETWEEN -180 AND 180)
-);
-CREATE TABLE users (
-  id uuid PRIMARY KEY,
-  business_id uuid NOT NULL REFERENCES businesses(id),
-  name varchar(120) NOT NULL,
-  email varchar(254) NOT NULL UNIQUE,
-  credential_hash varchar(255) NOT NULL,
-  role varchar(20) NOT NULL DEFAULT 'USER' CHECK (role IN ('USER','ADMIN')),
-  status varchar(20) NOT NULL DEFAULT 'ACTIVE'
-    CHECK (status IN ('ACTIVE','DISABLED')),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX users_business_idx ON users(business_id);
-CREATE TABLE listings (
-  id uuid PRIMARY KEY,
-  business_id uuid NOT NULL REFERENCES businesses(id),
-  created_by uuid NOT NULL REFERENCES users(id),
-  category varchar(20) NOT NULL CHECK (category IN ('METAL','PLASTIC','TEXTILE','PAPER')),
-  material varchar(100) NOT NULL,
-  unit varchar(10) NOT NULL CHECK (unit IN ('KG','TONNE','PIECE')),
-  remaining_quantity numeric(18,3) NOT NULL CHECK (remaining_quantity >= 0),
-  price_per_unit numeric(18,2) NOT NULL CHECK (price_per_unit > 0),
-  quality varchar(20) NOT NULL CHECK (quality IN ('A','B','C')),
-  description text NOT NULL,
-  location varchar(500) NOT NULL,
-  latitude numeric(9,6), longitude numeric(9,6),
-  image_key varchar(500),
-  status varchar(20) NOT NULL DEFAULT 'DRAFT'
-    CHECK (status IN ('DRAFT','ACTIVE','PAUSED','CLOSED','REMOVED')),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  CHECK ((latitude IS NULL) = (longitude IS NULL)),
-  CHECK (latitude BETWEEN -90 AND 90),
-  CHECK (longitude BETWEEN -180 AND 180)
-);
-CREATE INDEX listings_business_idx ON listings(business_id);
-CREATE INDEX listings_browse_idx ON listings(status, category, created_at DESC);
-CREATE TABLE requirements (
-  id uuid PRIMARY KEY,
-  business_id uuid NOT NULL REFERENCES businesses(id),
-  created_by uuid NOT NULL REFERENCES users(id),
-  category varchar(20) NOT NULL CHECK (category IN ('METAL','PLASTIC','TEXTILE','PAPER')),
-  material varchar(100) NOT NULL,
-  unit varchar(10) NOT NULL CHECK (unit IN ('KG','TONNE','PIECE')),
-  quantity numeric(18,3) NOT NULL CHECK (quantity > 0),
-  minimum_quality varchar(20) NOT NULL CHECK (minimum_quality IN ('A','B','C')),
-  min_price numeric(18,2) NOT NULL CHECK (min_price >= 0),
-  max_price numeric(18,2) NOT NULL CHECK (max_price >= min_price AND max_price > 0),
-  location varchar(500) NOT NULL,
-  latitude numeric(9,6), longitude numeric(9,6),
-  description text,
-  status varchar(20) NOT NULL DEFAULT 'DRAFT'
-    CHECK (status IN ('DRAFT','ACTIVE','CLOSED')),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  CHECK ((latitude IS NULL) = (longitude IS NULL)),
-  CHECK (latitude BETWEEN -90 AND 90),
-  CHECK (longitude BETWEEN -180 AND 180)
-);
-CREATE INDEX requirements_business_idx ON requirements(business_id, status);
-CREATE TABLE offers (
-  id uuid PRIMARY KEY,
-  listing_id uuid NOT NULL REFERENCES listings(id),
-  requirement_id uuid REFERENCES requirements(id),
-  buyer_business_id uuid NOT NULL REFERENCES businesses(id),
-  created_by uuid NOT NULL REFERENCES users(id),
-  previous_offer_id uuid UNIQUE REFERENCES offers(id),
-  quantity numeric(18,3) NOT NULL CHECK (quantity > 0),
-  price_per_unit numeric(18,2) NOT NULL CHECK (price_per_unit > 0),
-  status varchar(20) NOT NULL CHECK
-    (status IN ('PENDING','SUPERSEDED','ACCEPTED','REJECTED','WITHDRAWN')),
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX offers_listing_idx ON offers(listing_id, created_at DESC);
-CREATE INDEX offers_buyer_idx ON offers(buyer_business_id, created_at DESC);
-CREATE TABLE deals (
-  id uuid PRIMARY KEY,
-  offer_id uuid NOT NULL UNIQUE REFERENCES offers(id),
-  status varchar(20) NOT NULL DEFAULT 'CONFIRMED'
-    CHECK (status IN ('CONFIRMED','COMPLETED','CANCELLED')),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX deals_status_idx ON deals(status);
-```
+`AuthContext` owns the current user, session readiness and connection state. Pages own their form drafts, results, pending actions and dialogs. The router carries shareable filters, selected records, pages and role views. Service modules mirror controller domains. `api.ts` supplies the base URL, bearer header, clock and profile metadata, response unwrapping and current-token 401 handling. API types describe page items, total elements, page and size, decimal strings, ISO dates, eligibility and permission fields. Treat absent coordinates, dates and optional IDs as meaningful.
 
-Use application validation for cross-row invariants, including same-business creator membership, offer chains belonging to the same listing and buyer, matching units, and the prohibition on trading with one's own business. Normalize email consistently before persistence. JPA updates updated_at on changes. Do not use automatic schema creation in deployed environments. Store monetary arithmetic as BigDecimal. The accepted offer contains immutable agreed quantity and unit price, and its listing fixes the unit. Prevent changing listing material or unit once offers exist. Preserve records referenced by offers or deals; close or remove listings instead of physically deleting them.
+## 5. Interaction and rendering
 
-## 7. Entity relationship diagram
+- Use PageHeader, Button, Card, FormField, StatusBadge, InlineAlert, ConfirmDialog and Pagination. MaterialCard, ListingImage, MatchCard, RequirementProgress, OfferTermsForm, BusinessDates, FilterBar, TradeFilters and AiAssistPanel carry domain interactions.
+- The shell uses a desktop sidebar, compact navigation drawer and sticky header. The drawer supports Escape and focus return. Market updates occupy a scrollable region inside the header so they cannot cover a trade button. Users can follow links or dismiss alerts. Status text, dates, units, totals and progress labels complement colors.
+- Maintain a distinction between initial loading, an empty result, a retryable failure and an in-place background refresh. A successful read replaces the affected data. Avoid blanking a view while reconciling. Preserve filter and sort parameters and clamp a page only when the requested page has become invalid.
+- The editors keep draft values separate from saved state. Read revisions and saved eligibility can change while the user types. The saved status line keeps a stable footprint. `useDraftGuard` protects dirty navigation and unload. `useCurrentView` ignores late write continuations when the route generation or token changed. Do not silently resubmit a write that lost its response.
+- Confirmation dialogs use current eligibility and server-provided actions. Refresh the affected resource after conflicts. Recheck invalidated terms before a binding action. Keep valid dialogs, scroll and focus intact through unrelated updates.
+
+## 6. HTTP contract and backend modules
+
+All paths in this table are relative to `/api/v1`. Braces denote UUIDs. The root `GET /` is a separate service response. JSON is the default. Audio and image uploads use multipart. Image reads return bytes. Live uses an authenticated event stream.
+
+| Controller | Methods and paths | Service responsibilities |
+|---|---|---|
+| Auth | POST /auth/register, /auth/login, /auth/logout | AuthService creates business and account, checks credentials and issues a session. Logout returns 204 |
+| User, Business | GET/PUT /users/me, GET/PUT /businesses/{id} | UserService and BusinessService handle profile reads and owned writes |
+| Listing | POST /listings, GET /listings/mine, GET/PUT/DELETE /listings/{id}, POST /listings/{id}/publish, /pause, /resume, /close, GET/POST /listings/{id}/image | ListingService owns inventory edits, transitions and image coordination. Action suffixes follow the record ID |
+| Requirement | POST/GET /requirements, GET/PUT /requirements/{id}, POST /requirements/{id}/publish or /close | RequirementService validates terms, coverage and dates under ownership |
+| Marketplace | GET /marketplace | MarketplaceService projects eligible stock with InventoryQuery |
+| Match | GET /matches?requirementId={id}, GET /matches/eligible | MatchingService computes ranked or distinct matches |
+| Offer | POST/GET /offers, GET /offers/{id}, POST /offers/{id}/counter, /accept, /reject or /withdraw | OfferService checks participant, current revision and terms, then creates revisions or a deal |
+| Deal | GET /deals, GET /deals/{id}, POST /deals/{id}/cancel or /complete | DealService governs terminal transitions and stock |
+| Dashboard | GET /dashboard | DashboardService returns both perspectives |
+| Admin | GET /admin/stats, /admin/users, /admin/listings, PATCH /admin/users/{id}, POST /admin/listings/{id}/remove | AdminService enforces moderation with retained history |
+| AI | POST /ai/transcribe, /ai/translate, /ai/draft, /ai/explain | AiService validates input and responses and calls SarvamClient |
+| Live | GET /live, /live/calendar | LiveController exposes the gated stream and private activity snapshot |
+
+Controllers bind path, query, principal and validated DTOs. Services establish the transaction boundary and apply policy. Repository lookups, projections, Criteria specifications and row locks read current database state. Map entities into response DTOs inside the service boundary with open-in-view disabled. No client-provided business ID grants access.
+
+Creation usually returns 201. Reads and successful updates generally return 200. For example, `POST /offers` takes listingId, optional requirementId, quantity and pricePerUnit. A linked listing detail can be requested with requirementId to compute its OfferLimit. `POST /offers/{id}/counter` submits new terms and reviewToken. Acceptance submits reviewToken and returns a DealResponse. Publish actions take a confirmation body. Listing upload uses the `file` field. Page numbers are zero-based. Match lists default to 12 items and allow up to 50. A typical error has `timestamp`, `status`, `code`, `message`, `path` and optional field errors. Handle invalid inputs as 400, unauthenticated or forbidden access as 401 or 403, absent resources as 404 and stale or invalid business transitions as 409. Security handlers operate before controller advice. Domain exceptions carry their own status. Unexpected errors return a generic server failure. Validate nonnegative stock, positive trade quantities and prices, precision, price order, paired coordinates and valid dates at the server even when the form already checked them.
+
+## 7. PostgreSQL and migrations
+
+Flyway runs before Hibernate validation. The migrations in `src/main/resources/db/migration` define the persistent contract.
+
+| Version | Change |
+|---|---|
+| V1__initial_schema.sql | Six application tables, checks, foreign keys and lookup indexes |
+| V2__listing_revision.sql | Non-null listing revision with a zero default |
+| V3__business_dates.sql | Four nullable DATE columns and two inclusive order checks. Existing rows keep null bounds |
+
+`flyway_schema_history` belongs to Flyway. The test ledger, fixture clock and fault-injection triggers are isolated test infrastructure. Use a forward migration for future changes. Leave baseline-on-migrate disabled and Hibernate DDL set to validate.
 
 ```mermaid
 erDiagram
-  BUSINESS ||--o{ USER : includes
-  BUSINESS ||--o{ LISTING : owns
-  BUSINESS ||--o{ REQUIREMENT : owns
-  USER ||--o{ LISTING : creates
-  USER ||--o{ REQUIREMENT : creates
-  BUSINESS ||--o{ OFFER : submits
-  USER ||--o{ OFFER : authors
-  LISTING ||--o{ OFFER : receives
-  REQUIREMENT o|--o{ OFFER : informs
-  OFFER o|--o| OFFER : precedes
-  OFFER ||--o| DEAL : becomes
+    BUSINESSES ||--o{ USERS : employs
+    BUSINESSES ||--o{ LISTINGS : supplies
+    BUSINESSES ||--o{ REQUIREMENTS : requests
+    BUSINESSES ||--o{ OFFERS : buys
+    USERS ||--o{ LISTINGS : creates
+    USERS ||--o{ REQUIREMENTS : creates
+    USERS ||--o{ OFFERS : proposes
+    LISTINGS ||--o{ OFFERS : receives
+    REQUIREMENTS o|--o{ OFFERS : links
+    OFFERS o|--o| OFFERS : precedes
+    OFFERS ||--o| DEALS : confirms
 ```
 
-## 8. Relationship explanations
+### Column dictionary
 
-Businesses support company profiles and shared ownership. Users support login and authorship. Listings describe supply. Requirements describe demand. Offers capture proposed terms and negotiation history through previous_offer_id; each counteroffer is a new row. Deals record the outcome of an accepted offer. Supplier identity follows the listing, buyer identity follows the offer. Accepted offer terms and links are immutable. No match table is needed because matches are computed on demand. No inventory table is needed because confirmed deals represent reservations.
+Every table has `id uuid PRIMARY KEY` and `created_at timestamptz NOT NULL DEFAULT now()`. All except offers also have `updated_at timestamptz NOT NULL DEFAULT now()`. The application maintains update instants. All fields below are required unless marked **nullable**. A reference means a foreign key to the named table's id. No cascading deletion is declared.
 
-## 9. React folder structure
+| Table and entity | Additional columns |
+|---|---|
+| businesses · Business | name varchar(160), address varchar(500), city varchar(100), state varchar(100), postal_code varchar(12), nullable latitude and longitude |
+| users · User | business_id uuid → businesses, name varchar(120), email varchar(254) UNIQUE, credential_hash varchar(255), role varchar(20) default USER, status varchar(20) default ACTIVE |
+| listings · WasteListing | business_id uuid → businesses, created_by uuid → users, category varchar(20), material varchar(100), unit varchar(10), remaining_quantity numeric(18,3), price_per_unit numeric(18,2), quality varchar(20), description text, location varchar(500), nullable latitude and longitude, nullable image_key varchar(500), status varchar(20) default DRAFT, revision bigint default 0, nullable available_from date and available_until date |
+| requirements · BuyerRequirement | business_id uuid → businesses, created_by uuid → users, category varchar(20), material varchar(100), unit varchar(10), quantity numeric(18,3), minimum_quality varchar(20), min_price and max_price numeric(18,2), location varchar(500), nullable latitude and longitude, nullable description text, status varchar(20) default DRAFT, nullable required_from date and required_by date |
+| offers · Offer | listing_id uuid → listings, nullable requirement_id uuid → requirements, buyer_business_id uuid → businesses, created_by uuid → users, nullable previous_offer_id uuid UNIQUE → offers, quantity numeric(18,3), price_per_unit numeric(18,2), status varchar(20) |
+| deals · Deal | offer_id uuid UNIQUE → offers, status varchar(20) default CONFIRMED |
 
-```text
-src/
-  components/  buttons, fields, badges, cards, dialogs, empty states
-  pages/       dashboard, marketplace, listing, requirement, matches, offers, deals, admin
-  layouts/     application shell and public authentication layout
-  services/    Axios instance and feature API calls
-  hooks/       pagination, form helpers, data loading
-  context/     current user and session state
-  types/       DTOs, enums, page envelopes
-  utils/       currency, quantity, date formatting
-  routes/      route definitions and protected route wrappers
-  assets/      brand and licensed material photographs
-  App.tsx
-  main.tsx
+Coordinates are numeric(9,6). Both must be present or both absent, with latitude in [−90,90] and longitude in [−180,180]. Category is METAL, PLASTIC, TEXTILE or PAPER. Unit is KG, TONNE or PIECE. Quality is A, B or C. User roles are USER and ADMIN. Status is ACTIVE or DISABLED. Other status values are enumerated in §§8–10.
+
+Remaining stock is nonnegative. Requirement and offer quantities, listing and offer prices and requirement maximum price must be positive. Requirement minimum price is nonnegative and cannot exceed maximum. Checks `listing_date_order` and `requirement_date_order` enforce start ≤ end where both exist. No immutable initial stock or requested-total snapshot is stored. Read the current requirement quantity and the negotiated offer terms for their respective purposes.
+
+### Indexes and history
+
+Primary keys and the three unique constraints provide indexes. Additional indexes are `users_business_idx(business_id)`, `listings_business_idx(business_id)`, `listings_browse_idx(status, category, created_at DESC)`, `requirements_business_idx(business_id, status)`, `offers_listing_idx(listing_id, created_at DESC)`, `offers_buyer_idx(buyer_business_id, created_at DESC)` and `deals_status_idx(status)` on their corresponding tables. Evaluate plans with representative data before changing indexes. The one-successor and one-deal rules are enforced by unique references. Cross-row quantity limits rely on transactional service checks.
+
+## 8. Supply, demand and discovery
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> ACTIVE : publish
+    DRAFT --> [*] : delete unused listing
+    ACTIVE --> PAUSED : pause listing
+    PAUSED --> ACTIVE : resume listing
+    ACTIVE --> CLOSED : close
+    PAUSED --> CLOSED : close listing
+    ACTIVE --> REMOVED : admin removes listing
+    CLOSED --> REMOVED : admin removes listing
 ```
 
-Keep server data close to the page that uses it. Context holds session state and small shared preferences. Use controlled form fields and shared validation rules. Route transitions preserve unsaved form input until the user confirms leaving.
+This diagram shows common paths. A requirement has only DRAFT, ACTIVE and CLOSED. Pause, resume, deletion and moderation apply to listings. Removal is administrative and retains the row. A draft listing without offers can be deleted. Closed and removed records cannot be edited back into commerce. Confirmed deals survive changes to parent availability.
 
-## 10. Frontend pages and components
+- Listing creation persists a draft. Publication requires confirmation, positive stock and a valid publication window. PUT uses the saved listing revision. A missing or stale revision returns 409. Do not use an edit to toggle pause. Remaining stock can be deliberately adjusted on a nonterminal listing, never below reservations. Once offers exist, changes to material or unit are restricted.
+- Requirement creation stores the current requested total. The editor sends `expectedUpdatedAt`. Under lock, a supplied timestamp must match even if dates were omitted. Date edits require the precondition. Older clients can omit both the precondition and date fields. Once linked, category, normalized material and unit are fixed. Reductions cannot undercut confirmed plus completed coverage.
+- BusinessDates uses Asia/Kolkata and ISO calendar days. The transaction reuses its sampled business day. Creation defaults a missing start to today. PUT omission preserves values, explicit null clears an end and a supplied start cannot be cleared. Legacy null bounds are open. A future start is upcoming. Start and end are inclusive. Expiry begins at the next local midnight after the end. Publishing future records is permitted. No scheduled writes turn them active or closed.
+- Eligibility combines stored status, current window and usable balance. An ACTIVE listing can be upcoming, expired, fully reserved or exhausted. PAUSED is a separate status. Marketplace and outside-business reads require currently eligible supply. Owners can inspect published or historical records even when unavailable. A paused item can retain physical stock. Fully reserved stock remains visible to owners. No stock is offered twice.
+- InventoryQuery filters before paging. Owner listings offer active, drafts, paused, upcoming, history and all views plus published and available scopes. Requirements offer active, drafts, upcoming, expired, fulfilled, awaiting, completed, closed and all views. The owner active view includes current positive remaining stock even when fully reserved. Listing history includes closed and removed records plus expired or exhausted active and paused records. Fulfilled demand with a confirmed deal is awaiting completion, and the completed filter requires no outstanding confirmation. The marketplace accepts active inventory. Search covers material and description, location or business city, category, grade, unit, price, quantity, creation range, overlapping dates and deadlines. Numeric comparisons and numeric sorting require a unit. Clear incompatible numeric parameters when removing the unit. Use stable ID tie-breaking. Creation dates use a local inclusive lower and next-day exclusive upper instant.
 
-Public pages provide sign-in and registration. The application shell contains sidebar, header and content. Dashboard adapts to supply and demand activity. Marketplace provides filters, listing cards and detail pages. Listing and requirement editors share material, quantity, location and AI input components. Matches show score breakdowns and an offer action. Offers use a chronological negotiation view. Deals show terms and status history from offer and deal timestamps. Admin pages provide users, listings and basic counts. Profile pages manage user and business details.
+## 9. Matching and recommendations
 
-Use reusable PageHeader, MaterialCard, StatusBadge, FilterBar, FormField, ConfirmDialog, InlineAlert and Pagination components. Each data view supports loading, empty, failure and retry states. After mutations refresh affected data and show a concise confirmation.
+MatchingService starts from eligible active demand and supply of a different business. Trim and lowercase material and collapse whitespace. Category and normalized material must agree. Grade must meet the minimum. Convert KG and TONNE by 1,000 and compare price per corresponding unit. PIECE compares only to PIECE. Available supply must cover the current outstanding amount for a recommendation. A negotiated purchase may be smaller. Suppress a pair with a pending thread or confirmed/completed deal. Cancellation can restore eligibility. Recompute recommendations from current records.
 
-## 11. UI/UX design system
+| Factor | Points |
+|---|---|
+| Material, category, quantity | 30, 15, 20 after eligibility checks |
+| Quality | 15 above minimum or 10 equal |
+| Comparable price | 15 within range, 8 below minimum, 0 above maximum |
+| Haversine distance | 5 up to 50 km, 3 up to 200 km, 1 farther away |
 
-Use forest #14532D for primary actions, emerald #16A34A for accents, mint #DCFCE7 for selected backgrounds, canvas #F8FAF8, white cards, text #17251D, secondary #647067 and borders #E5EAE6. Warning #F59E0B, error #DC2626 and success #16A34A accompany text labels and icons. Check contrast for every actual foreground/background pair.
+Unknown distance drops its weight from the denominator. Normalize to 100 and round half up. Rank by descending score, lower comparable price and stable identifiers. A selected requirement returns ranked matches. The all-demand view takes the best applicable pair per listing, then pages distinct results. Dashboard and calendar snapshots share the distinct eligible-ID logic without a first-page limit. Dates constrain eligibility and are exposed as facts. AI does not compute the score.
 
-Use Inter or a system sans-serif fallback. Page titles 28–32 px, section titles 20–24 px, card titles 16–18 px, body 14–16 px and labels 13–14 px. Use a 4 px spacing scale with 16–24 px card padding, 10–12 px corners and subtle borders. Reserve shadows for floating layers. Material photography gives marketplace cards an industrial identity. Use consistent image aspect ratios and a neutral fallback.
+## 10. Negotiation, inventory and fulfillment
 
-Primary buttons use forest green with white text. Secondary actions use outlined white surfaces. Destructive actions use explicit labels and confirmation. Cards show category, material, location, quantity, unit price and supplier in a consistent order. Status badges contain text. AI suggestions use a labeled mint panel and remain editable.
+```mermaid
+sequenceDiagram
+    participant B as Buyer
+    participant S as Supplier
+    participant A as API
+    participant D as PostgreSQL
+    B->>A: Offer against listing, optionally link own demand
+    A->>D: Lock and validate, insert PENDING
+    S->>A: Counter with reviewed terms
+    A->>D: Supersede predecessor, insert PENDING revision
+    B->>A: Accept latest revision with reviewToken
+    A->>D: Lock listing and linked demand, recheck terms and capacity
+    A->>D: ACCEPTED offer and CONFIRMED deal
+    D-->>A: Commit
+    A-->>B: Deal and participant update
+    A-->>S: Participant update
+    alt Cancel
+        S->>A: Cancel confirmed deal
+        A->>D: CANCELLED, release reservation and linked coverage
+    else Complete
+        B->>A: Complete confirmed deal
+        A->>D: COMPLETED, deduct stock once and retain coverage
+    end
+```
 
-### Strict UI scope
+A proposal records the original buying business and the actual creator. The opposite business can counter, reject or accept. The proposer can withdraw. Counters create immutable new terms with a previous-offer reference and leave the predecessor SUPERSEDED. Other offer states are PENDING, ACCEPTED, REJECTED and WITHDRAWN. Read the whole thread for history. Only the current pending revision can advance. One pending linked negotiation is allowed per pair. Unlinked purchases never cover a requirement.
 
-Every page must support a clear user task. Include only information and controls relevant to that task.
+A pending offer can become unavailable. Keep its history and allowed rejection or withdrawal. A smaller counter can be permitted when a positive amount remains. The UI uses current per-action flags, maximum quantity, reason and review token. Accept and counter revalidate the reviewed state. In particular, passing midnight or editing a parent can invalidate a previously displayed confirmation. Never treat a stale dialog as authority.
 
-- Do not add generic System Status dashboards, API Connected cards, database or schema statistics, security-mode cards, currency or unit statistics, decorative charts, dummy metrics or unnecessary information panels.
-- Do not fill empty space with cards, repeat information across panels or add unnecessary headings.
-- Do not display technical implementation details to normal users.
-- Do not create placeholder buttons, non-functional controls, fake notifications or static demo tables.
-- Prefer simple forms, useful tables, clear navigation and straightforward actions.
-- Show statistics or charts only when they help an actual supplier, buyer or administrator complete a task. Use real backend data.
-- Show empty states when relevant, with a useful next action where one exists.
-- Do not introduce UI features outside the approved architecture unless they are essential to completing an existing workflow.
+| Value | Derivation |
+|---|---|
+| Reserved | Sum offer quantities for CONFIRMED deals on this listing |
+| Available | Current remaining quantity minus reserved |
+| Completed stock | Already deducted from remaining quantity on completion |
+| Linked coverage | Confirmed plus completed linked quantities converted to the requirement unit once |
+| Outstanding | Requested quantity minus coverage, floored at zero for display |
+| Review required | Incompatible historical units or excess coverage block further linked purchases |
 
-Before implementing each page, ask
+Resolve references first, then serialize on the listing before linked demand where both are needed. Reread mutable trade state after locking. Recompute reservations, permissions and demand inside the transaction. Reject invalid quantities and second terminal transitions. A competing request can succeed only against the remaining capacity. Either participant can cancel or complete a confirmed deal. On cancellation there is no stock increment because confirmation never decremented remaining stock. On completion the reservation disappears at the same time as the single deduction. Do not delete previous offers or historical agreements to restore visibility.
 
-1. What actual user task does this page support?
-2. Is each displayed element necessary for that task?
-3. Does each button or control perform a real action?
-4. Is the information connected to actual backend data?
+## 11. History, dashboard and moderation
 
-Omit elements that lack a clear purpose. The finished interface should feel like a professional B2B industrial marketplace. Keep the green-and-white design focused on real workflows and avoid an over-designed admin template.
+TradeQuery constrains the participant before applying role, direction, material, counterparty, listing where applicable, status, unit, date and supported ordering. Identify a thread's latest revision against all successors before narrowing active results. History can show superseded and terminal terms. A blocked pending offer is different from an actionable incoming negotiation. Availability can change while history remains accessible. Filter actionable results before calculating totals and slicing a page.
 
-## 12. Desktop and mobile layouts
+| Dashboard value | Definition and destination |
+|---|---|
+| Total listings | Business inventory including historical records, all view |
+| Active listings | Current owner-active records including fully reserved inventory. Published counts use stored ACTIVE |
+| Available stock | Eligible unreserved totals grouped by unit, linked to available scope and the corresponding unit |
+| Active requirements | Current positive outstanding demand, linked to the active view |
+| Eligible matches | Complete distinct listing count across qualifying requirements, linked to /matches?scope=all |
+| Pending offers | Actionable received proposals by supplier or buyer perspective |
+| Active deals and history | CONFIRMED, COMPLETED and CANCELLED counts scoped to role with corresponding status links |
 
-Desktop at 1024 px and above uses a 240 px sidebar, a 64 px header and a fluid content area with a restrained maximum width. Header contains page context and profile access. Marketplace uses a filter row and a two- or three-column card grid depending on space. Dashboard starts with four or fewer summary cards, then recent activity and matching opportunities. Forms use two columns for related fields and a full-width description.
+Recent cards show bounded activity. Compute totals independently from the sample. After accepting, cancelling or completing a deal, both participants need new stock or coverage, related lists, parent eligibility, metrics and history. AdminService prevents self-disablement and rejects repeated removal. An administrative removal can change existing history projections even for previously closed supply. Preserve deal terms and remove prohibited public actions. Account changes affect the current session and relevant administration views.
 
-Tablet uses a collapsible sidebar and two-column cards when space permits. Below 640 px use a menu button and dismissible navigation drawer, one-column cards and forms, and a filter sheet with Apply and Reset. Keep primary form actions visible without covering fields. Dialogs fit the viewport and scroll internally. Avoid horizontal page overflow.
+## 12. Sarvam assistance
 
-## 13. Human-computer interaction
+Only the server calls the provider. `SarvamProperties` defaults the base URL to `https://api.sarvam.ai`, connection timeout to 5 seconds and read timeout to 45 seconds. The browser's AI requests allow 50 seconds. SarvamClient sends the server-configured subscription key. The settings below describe code defaults. Provider availability and account entitlement need separate live verification.
 
-Show progress for uploads and AI processing, with cancellation where practical. Preserve entries after errors. Put field errors beside labels and an error summary above the form. Use explicit units and examples. Keep keyboard focus visible, move focus into dialogs and return it to the trigger when closed. Use semantic controls, associated labels and live announcements for asynchronous feedback. Aim for 44 px touch targets. Provide confirmation before deletion or cancellation. Show the current status and available next action together.
-
-## 14. REST API design
-
-All paths below are under /api/v1. IDs are UUIDs. Lists return PageResponse with items, page, size and totalElements. Read and write DTO names denote separate contracts. Unless marked public, operations require a signed-in user. Domain ownership is checked by the business service. Success codes are 200 unless stated otherwise. Common failures are 400 for invalid input, 401 for unauthenticated requests, 403 for disallowed actions, 404 for absent resources and 409 for conflicting state.
-
-| Method and path | Purpose | Request → response | Access / success |
+| App request | Upstream request | Model default | Contract |
 |---|---|---|---|
-| POST /auth/register | Register business and user | RegisterRequest → UserResponse | Public, 201 |
-| POST /auth/login | Start session | LoginRequest → SessionResponse | Public, 200 |
-| POST /auth/logout | End client session | none → empty | Signed in, 204 |
-| GET /users/me | Current profile | none → UserResponse | Signed in |
-| PUT /users/me | Edit profile | UserUpdate → UserResponse | Signed in |
-| GET /businesses/{id} | View business | none → BusinessResponse | Signed in |
-| PUT /businesses/{id} | Edit business profile | BusinessUpdate → BusinessResponse | Business member for own business |
-| POST /listings | Create draft | ListingRequest → ListingResponse | Signed in, 201 |
-| GET /listings/{id} | View listing | none → ListingResponse | Visible listing or owner |
-| PUT /listings/{id} | Edit listing | ListingRequest → ListingResponse | Owner |
-| POST /listings/{id}/publish | Confirm publication | ConfirmRequest → ListingResponse | Owner |
-| POST /listings/{id}/close | Close listing | none → ListingResponse | Owner |
-| DELETE /listings/{id} | Delete unused draft | none → empty | Owner, 204; 409 if referenced |
-| POST /listings/{id}/image | Upload image | multipart image → ImageResponse | Owner |
-| GET /marketplace | Search active listings | filters → PageResponse of ListingSummary | Signed in |
-| GET /listings/mine | Own listings | pagination → page | Signed in |
-| POST /requirements | Create draft | RequirementRequest → RequirementResponse | Signed in, 201 |
-| GET /requirements | Own requirements | pagination → page | Signed in |
-| GET /requirements/{id} | View requirement | none → RequirementResponse | Owner |
-| PUT /requirements/{id} | Edit requirement | RequirementRequest → RequirementResponse | Owner |
-| POST /requirements/{id}/publish | Confirm publication | ConfirmRequest → RequirementResponse | Owner |
-| POST /requirements/{id}/close | Close requirement | none → RequirementResponse | Owner |
-| GET /matches?requirementId=… | Rank supply | pagination → page of MatchResponse | Requirement owner |
-| POST /offers | Express interest with terms | OfferRequest → OfferResponse | Buyer, 201 |
-| GET /offers | Sent and received offers | direction, pagination → page | Participant |
-| GET /offers/{id} | Negotiation history | none → OfferHistoryResponse | Participant |
-| POST /offers/{id}/counter | Propose new terms | CounterRequest → OfferResponse | Other party, 201 |
-| POST /offers/{id}/accept | Accept current terms | none → DealResponse | Other party, 201 |
-| POST /offers/{id}/reject | Reject current terms | none → OfferResponse | Other party |
-| POST /offers/{id}/withdraw | Withdraw own pending terms | none → OfferResponse | Proposer |
-| GET /deals | List own deals | pagination → page | Participant |
-| GET /deals/{id} | View agreed terms | none → DealResponse | Participant |
-| POST /deals/{id}/complete | Confirm completion | none → DealResponse | Participant |
-| POST /deals/{id}/cancel | Cancel confirmed deal | none → DealResponse | Participant |
-| GET /dashboard | Aggregate own activity | none → DashboardResponse | Signed in |
-| POST /ai/transcribe | Transcribe voice | multipart audio → TranscriptResponse | Signed in |
-| POST /ai/draft | Extract editable draft | DraftInput → DraftResponse | Signed in |
-| POST /ai/translate | Translate selected text | TranslateRequest → TranslateResponse | Signed in |
-| POST /ai/explain | Explain computed match | MatchExplanationRequest → ExplanationResponse | Requirement owner |
-| GET /admin/users | Manage accounts | pagination → page | Admin |
-| PATCH /admin/users/{id} | Change account status | AccountStatusRequest → UserResponse | Admin |
-| GET /admin/listings | Review listings | pagination → page | Admin |
-| POST /admin/listings/{id}/remove | Remove listing from discovery | RemovalRequest → ListingResponse | Admin |
-| GET /admin/stats | Platform counts | none → PlatformStats | Admin |
+| /ai/transcribe | POST /speech-to-text | saaras:v4 | Multipart audio, optional language input, editable transcript, language and warnings |
+| /ai/translate | POST /translate | mayura:v1 | Validate distinct supported language codes and text, return translated text and resolved source |
+| /ai/draft | POST /v2/chat/completions | sarvam-105b | Convert notes and target type into validated, reviewable draft suggestions |
+| /ai/explain | POST /v2/chat/completions | sarvam-105b | Select which calculated factor to emphasize. Render only verified server facts |
 
-ListingRequest includes category, material, unit, quantity, pricePerUnit, quality, description and location. RequirementRequest includes category, material, unit, quantity, minimumQuality, minPrice, maxPrice and location. OfferRequest includes listingId, optional requirementId, quantity and pricePerUnit. MatchResponse includes listing summary, score, distanceKm when known and factor breakdown. DealResponse includes accepted terms, participants and status. Search supports category, material, price, quantity, quality and city filters with bounded page size. Specify range semantics in DTO documentation.
+AiAssistPanel can record when the browser permits, accept an audio file or use typed notes. Transcription accepts supported WAV, MP3, WebM, OGG, M4A or FLAC audio up to 5 MiB. Users edit notes, request translation or apply draft suggestions. AiService parses structured output, checks known fields, enum and numeric values, and returns warnings for missing or invalid suggestions. A malformed draft can yield no usable fields. Enforce the normal form and API validation before persistence. Suggestions never publish stock, set binding terms or bypass date validation.
 
-## 15. Sarvam AI integration
+For explanations, the server verifies the requirement owner and pair, computes the score, requests a factor key, then recomputes the match. Reject changed facts and never pass invented model narrative through as matching evidence. Transcription permission failures, cancellation, incomplete output, unavailable configuration, throttling, upstream failures and timeouts must leave manual editing available. The API distinguishes rate limits, unavailability, malformed responses, upstream errors and timeout. Avoid sending unrelated business or user data to the provider.
 
-Saaras transcribes optional voice input. Mayura translates selected text. Sarvam 105B extracts draft fields and explains a deterministic match breakdown. The client calls Java, which invokes the provider adapter and maps provider responses into application DTOs. No AI request publishes a listing, changes inventory or accepts an offer.
+## 13. Live synchronization and calendar alerts
 
-Official references include [Saaras REST](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/rest-api), [Mayura](https://docs.sarvam.ai/api/api-guides-tutorials/models/mayura), and [105B](https://docs.sarvam.ai/api/token-factory/models/sarvam-105b). The documented contracts include multipart speech-to-text, POST /translate with mayura:v1, and chat completions for sarvam-105b. Verify model availability, limits, language codes and exact request fields against the selected official API version before implementation. Mayura coverage is narrower than Saaras coverage. Show supported translation pairs in the UI.
+```mermaid
+flowchart TD
+    T[Write transaction] -->|Commit| H[Scoped hint]
+    T -->|Rollback| N[No change hint]
+    H --> E[Authenticated SSE session]
+    E --> Q[Mounted read queues]
+    G[Connection gap] --> P[Controlled fallback and reconnect]
+    P --> Q
+    B[IST midnight or wake] --> C[Server clock and authorized snapshot]
+    C --> Q
+    C --> U[Session notices]
+    Q --> R[Fresh REST data]
+    R --> V[Update active view in place]
+```
 
-Configure the provider key through SARVAM_API_KEY and keep it server-side. Set bounded connection and response timeouts. Return clear unavailable, rate-limit and timeout feedback and retain manual entry. Validate generated JSON against the draft DTO, reject invalid values and leave missing fields blank. Explain scores using supplied factors only. Review translated text before replacing original text. Avoid logging raw audio or descriptions and discard temporary audio after processing.
+- LiveUpdates registers transaction synchronization and publishes after commit. A version 1 hint contains `type`, `occurredAt` and scoped `ids` alongside `version`. Connections use a bounded queue of 128, a virtual thread, ready event, heartbeat at up to 10 seconds of inactivity and an expiry cutoff. A slow or disconnected observer must reconcile from the API.
+- DRAFT_CHANGED is scoped to the owner and admin. LISTING_CHANGED invalidates public supply. REQUIREMENT_CHANGED goes to its business. An affected counterparty receives ELIGIBILITY_CHANGED with listing and offer references. OFFER_CHANGED, OFFER_ACCEPTED and DEAL_CHANGED target the participants. STATS_CHANGED targets admins. BUSINESS_CHANGED refreshes related business information. USER_CHANGED goes to the affected user and admins. Disabled users lose live access.
+- The client uses bearer-authenticated fetch and an abortable stream. A ready connection stops fallback. Failures mark stale data and trigger reconnect with backoff and jitter. Most fallback views schedule around 4.05–4.4 seconds. All-demand matches use about 4.15 seconds and selected matches about 6 seconds because they can require three queries. These are scheduler settings, independent of measured latency. Hidden tabs pause the connection and scheduled polling. Visibility, focus, online and gap recovery trigger reconciliation.
+- `useLiveRead` registers predicates per mounted query. `readQueue` coalesces bursts over 90 ms, marks an in-flight result superseded when necessary and drains it before a trailing read. Unmount aborts outstanding reads. A session change invalidates old continuations. X-Profile-Revision allows selected polling reads to trigger a session refresh only when needed.
+- During calendar evaluation, X-Market-Clock carries epoch milliseconds, local business day, Asia/Kolkata and next midnight in milliseconds, separated by pipes. Even an empty response can supply timing. Use one session timer. Resample at the boundary and on wake or drift. A confirmed day change issues a local MARKET_DAY invalidation. A later clock-only read cannot displace a still-valid activity snapshot. Reject obsolete responses and earlier business days.
+- CalendarActivity uses a read-only repeatable-read snapshot of the signed-in business's published supply, outstanding demand, business day, three-day warning horizon and distinct matching IDs. During fallback, `withCalendar=true` on the requirements list or admin stats can return `{result, activity}`. The Axios interceptor unwraps the original result. Other callers retain the existing response shape.
+- Compare authorized snapshots and aggregate starts, expiry, one warning per record window within three calendar days, newly eligible supply and transitions from zero to eligible stock. Links open filtered listings, requirements or matches. Deduplicate window notices in sessionStorage by owner, event and window. Transition notices compare successive snapshots. Clear state on account change. The polite live region supports dismissal. There is no durable delivery, offline replay or cross-device read receipt.
+
+## 14. Private images and failure recovery
+
+ListingService coordinates ImageService and ImageCleanupService. The server validates size up to 5 MiB, supported JPEG, PNG or WebP content and signature, then writes a generated key under the configured storage root. Only the key is stored on the listing. Owners may read their own images. Other businesses require the same public eligibility as the listing. ListingImage uses authenticated reads and image identity to avoid repeated downloads when unrelated fields change.
+
+Lock the parent listing during replacement. Keep the prior file until the database commits the new reference. A rollback cleans the new file. A committed draft deletion can remove its previous image. Coordinate concurrent operations and avoid deleting a referenced or in-flight file. Cleanup retries run on a scheduler. Reconciliation of old orphan files is separately gated, defaults off and uses a 24-hour age threshold. Restart tests with one retained local directory prove only local persistence. A disposable container filesystem cannot satisfy durability requirements.
+
+## 15. Local setup, configuration and deployment
+
+Use JDK 21, Maven or the wrapper, a compatible PostgreSQL server, Node.js and npm. Run local commands from the repository root with a dedicated development database and private storage directory. Populate the process environment outside source control. The test runner creates its own isolated resources.
+
+| Setting | Consumer and behavior |
+|---|---|
+| DB_URL, DB_USER, DB_PASSWORD | Spring datasource JDBC URL and credentials for the intended database |
+| JWT_SECRET | Server-only signing material, minimum 32 UTF-8 bytes |
+| SARVAM_API_KEY | Server-only provider credential. Use a non-secret placeholder beginning with `placeholder` for unavailable-provider local work |
+| PORT | Server HTTP port, default 8080 |
+| security.cors.allowed-origins | Allowed frontend origins, default http://localhost:5173. Configure the exact deployed frontend origin |
+| file.storage.local-root | Default ./storage. Set a private persistent mount for a durable environment |
+| file.storage.orphan-reconciliation.enabled | Default false. Requires deliberate storage review |
+| spring.servlet.multipart.max-file-size, max-request-size | 6 MB file and 7 MB request transport ceilings. Domain validation is stricter |
+| VITE_API_BASE_URL | Public frontend API origin without /api/v1. Defaults to http://localhost:8080 |
+| calendar.evaluation, live.evaluation | Backend evaluation switches, default false |
+| VITE_CALENDAR_EVALUATION, VITE_LIVE_EVALUATION | Frontend string flags. Live sessions and calendar synchronization additionally require Vite DEV |
+
+```sh
+# Terminal 1, configured for a dedicated development database
+./mvnw test
+./mvnw package
+java -jar target/SARVAM_AI_HACK-0.0.1-SNAPSHOT.jar
+
+# Terminal 2
+npm --prefix frontend ci
+npm --prefix frontend run typecheck
+npm --prefix frontend run build
+npm --prefix frontend run dev
+```
+
+On Windows use `mvnw.cmd` and `npm.cmd`. For isolated feature evaluation only, add `--calendar.evaluation=true --live.evaluation=true` to the JAR invocation and set both corresponding Vite flags to `true` before starting the dev server. Keep frontend and backend modes aligned. A production SPA build does not enable the development live transport.
+
+The intended Vercel root is `frontend`, build command `npm run build`, output `dist`. The rewrite in `frontend/vercel.json` serves index.html for SPA deep links. Render is the intended backend host. The root Dockerfile builds with Maven and Java 21, skips tests during image packaging, then runs the JAR in a Java 21 JRE. Run tests before packaging for release. Configure the database, secrets, origins, port and storage on the service. Backend configuration uses Spring properties or equivalent environment bindings. Do not put secrets in Vite variables. Validate Flyway checksums against a backup-backed copy before a controlled upgrade.
 
 ## 16. Authentication and access requirements
 
-Registration, login, logout, JWT sessions and profile management are required. Users may participate in both supply and demand. Administrative capabilities are distinct from ordinary business activity. Business membership governs changes to company-owned resources. Passwords require protected storage. Detailed security implementation is outside this specification. Deployment requires a dedicated review of authentication, authorization, upload handling, cross-origin settings and secret management.
+Registration creates the business and user under transaction. Credentials are stored with BCrypt. Login issues a signed JWT with subject, business ID, email, role, issue and expiry times. The default access lifetime is 900,000 ms. The presence of a refresh lifetime property does not imply a refresh endpoint. The frontend stores the access token in localStorage under `wastetrade_access_token`, attaches it as a bearer value and clears the current session on sign-out or a matching unauthorized response. Logout acknowledges the request. Do not assume server-side invalidation of every previously issued token on logout.
 
-## 17. Exception handling and validation
+The stateless filter validates the signature and expiry and reloads the current user, business, role and account state. OPTIONS, the root service and configured public paths and authentication entry are permitted. Admin paths require ADMIN. Ordinary resource access still checks ownership or participation. Authentication and authorization errors use REST handlers. The client guards routes for usability while the API makes access decisions. A changed storage token invalidates the prior browser session. Never include credentials or private demand data in global live hints.
 
-Use @RestControllerAdvice to map validation errors, missing records, business conflicts and provider failures. A consistent response contains timestamp, status, code, message, path and fieldErrors where applicable. Do not expose internal exception details. Validate positive quantities and prices, decimal precision, allowed categories and units, price ranges and coordinate pairs. Reject invalid lifecycle transitions with 409. Validate image content and size before storing it. Use correlation identifiers for operational diagnostics without recording sensitive payloads.
+A qualified review of authentication, authorization, credential storage, upload validation, CORS, secrets and deployment settings remains mandatory before release under D11. The local checks are functional verification.
 
-## 18. Main business workflows
+## 17. Verification and handoff
 
-A supplier creates a draft, optionally uses voice and structured extraction, edits the result, previews and publishes. A buyer follows the same review flow for a requirement. Marketplace search reads active listings. Matching filters out same-business listings, incompatible categories and materials, incompatible units and insufficient quantities. Rank eligible results using quality, price and distance. Explain unknown distance explicitly.
+### How to reproduce local evidence
 
-A suggested score uses material 30, category 15, quantity 20, quality 15, price 15 and distance 5 points. Material and category compatibility are eligibility gates, so eligible matches receive those points. Quantity receives 20 for sufficient supply. Quality uses A above B above C and must meet the minimum. Price receives 15 inside the range, 8 below it and 0 above it. Distance receives 5 within 50 km, 3 within 200 km and 1 beyond, when coordinates exist. Omit distance from the denominator when unknown and normalize to 100. Display factor details and deterministic tie-breaking by price then listing ID. This initial scoring policy is configurable in code and should be reviewed with users.
+1. Install JDK 21, Maven, PostgreSQL 18 command-line tools, Chrome and a compatible Node runtime. Make `initdb`, `pg_ctl`, `createdb`, `psql` and Java available on PATH. Install frontend dependencies and the runner's local Playwright Core dependency. Never point the harness at an existing shared database.
+2. Package the candidate including compiled test classes. The E7 run used an isolated copy of `pom.xml` and `src` in `target/e7-build2` with `mvn -o package` and a populated local cache. Set `WT_TEST_JAR` to its executable JAR inside target. The fixed-clock mode uses Spring Boot PropertiesLauncher and the test-only E3Clock from the adjacent test-classes directory. The upgrade run starts the executable JAR normally.
+3. Run the focused commands below from the project root. The Node runner verifies free ports, private storage, cluster directory, database name, listener ownership and API target before seeding. It uses generated credentials, synthetic identities and a fixture ledger, then stops its own processes. Clock runs use a local provider stub. Load runs require sufficient resources for 20 visible sessions.
 
-A buyer submits terms. The other party accepts, rejects or counters. Countering supersedes the prior pending offer and creates a new revision. Only the latest pending offer can be acted on. Acceptance creates a confirmed deal. Completion and cancellation change deal status through explicit actions. Initial design permits either participant to complete or cancel a confirmed deal. Confirm this operational policy with stakeholders before implementation.
-
-## 19. Inventory transaction strategy
-
-remaining_quantity represents unsold stock, including confirmed reservations. Available quantity equals remaining_quantity minus the sum of quantities on CONFIRMED deals for the listing. Do not persist the derived value.
-
-On acceptance, start a transaction, lock the listing row using a pessimistic write lock, re-read the current offer and available quantity, verify eligibility and pending state, then mark the offer accepted and insert the deal. Reject insufficient stock with 409. All inventory-changing paths must acquire the same listing lock first. A unique deal offer_id prevents duplicate conversion. Lock and recheck deal status for completion and cancellation. Completion subtracts the agreed quantity from remaining_quantity and changes status to COMPLETED in the same transaction. Cancellation changes status to CANCELLED without subtracting stock. Repeated transitions return a conflict or the already established result. Never permit stock edits below confirmed reservations. Closing or removing a listing prevents new offers while retaining existing deals.
-
-## 20. Testing strategy
-
-Unit test matching scores, unit compatibility, quality ordering, price ranges and state transitions. Controller tests cover DTO validation and HTTP responses. PostgreSQL integration tests cover Flyway migration, JPA mappings, constraints, ownership and concurrent acceptance using separate transactions. Test duplicate acceptance, completion, cancellation and insufficient stock. Mock Sarvam responses for valid drafts, malformed output, timeouts and rate limits. Test authentication and protected-page behavior against agreed functional requirements.
-
-Frontend tests cover card rendering, keyboard interaction, forms, error recovery, protected routes and AI review. Mock API responses for loading and failure states. Run end-to-end flows for publishing, matching, negotiation and deal completion. Use consistent DTO naming, small services, explicit transactions and reviewed migrations. Keep business rules in one place.
-
-## 21. Recommended implementation order
-
-Follow the nine-phase roadmap below. Each development stage integrates React, Spring Boot and PostgreSQL before the next begins.
-
-## Design detail for implementation
-
-### Screen composition
-
-The desktop marketplace uses a restrained white sidebar with a forest-green wordmark and a mint active navigation item. The top bar contains the page breadcrumb and the current business menu. The content canvas uses generous whitespace and a clear page heading. A short introduction sits above search and filters. Material cards use a landscape photograph, category label, material name, location, quantity and price. A visible View listing action opens details.
-
-```text
-┌───────────────┬───────────────────────────────────────────────────┐
-│ WasteTrade AI │ Marketplace                 Business profile  │
-│               ├───────────────────────────────────────────────────┤
-│ Dashboard     │ Marketplace                                      │
-│ Marketplace   │ Discover recyclable materials from suppliers.    │
-│ My listings   │ [ Search materials…                 ] [Filters]  │
-│ Requirements  │ [All] [Metal] [Plastic] [Textile] [Paper]        │
-│ Matches       │  ┌──────────────┐ ┌──────────────┐               │
-│ Offers        │  │ Material     │ │ Material     │               │
-│ Deals         │  │ photograph   │ │ photograph   │               │
-│               │  │ Name         │ │ Name         │               │
-│ Profile       │  │ Qty / Price  │ │ Qty / Price  │               │
-│               │  │ View listing │ │ View listing │               │
-└───────────────┴──┴──────────────┴─┴──────────────┴───────────────┘
+```sh
+node --test tests/isolation.test.mjs
+node tests/readQueue.mjs
+node tests/stage1.mjs --e7 --upgrade
+node tests/stage1.mjs --e7
+node tests/stage1.mjs --e7 --races
+node tests/stage1.mjs --e7 --recovery
+node tests/stage1.mjs --e7 --stage8
+node tests/stage1.mjs --e6 --burst
+node tests/stage1.mjs --e7 --load=candidate
+node tests/stage1.mjs --e7 --load=push --stable-ui
+node tests/stage1.mjs --e7 --load=fallback
 ```
 
-On mobile the top bar holds the menu and wordmark. Search spans the width. Category choices wrap or scroll within their own control. Cards stack vertically. The filter sheet exposes price, quantity, quality and city, with Apply and Reset actions. Closing the sheet restores focus to its trigger.
-
-The dashboard places a primary Create listing or Create requirement action beside the heading. Show four key metrics at most, with recent offers and deals below. A combined supply and demand account can switch dashboard views. Empty states explain the next available action.
-
-Listing creation uses Material details, Quantity and price, Location, and Photo sections. Optional voice and draft assistance appear above the form. Preview shows the same card and detail information a buyer will see. Publishing requires explicit confirmation. Requirement creation uses the same structure with a price range and minimum quality. Keep all fields editable after AI assistance.
-
-Match cards lead with material and a labeled score, followed by supplier, available quantity, price and distance. Expandable score factors explain the result. Express interest opens a terms form. Offer history lists each proposal with author, time, quantity, unit price and status. Deal details show the accepted terms and current state.
-
-### Interaction and data contracts
-
-Use ISO 8601 timestamps, UUID strings, enum strings and decimal strings in JSON. Decimal strings avoid JavaScript rounding in monetary and quantity inputs. The server validates and calculates totals with decimal arithmetic. Display INR with locale-aware formatting. All quantities carry a unit.
-
-Draft forms can remain local until required fields are complete. Persisted drafts use the same required core fields as published records. Publish performs a final validation pass. Image upload follows draft creation. Preview and user confirmation occur before the publish request.
-
-Listing responses include remainingQuantity, reservedQuantity and availableQuantity. The latter two are calculated from confirmed deals. Listing summaries include business name, image reference, location and price per unit. Requirement responses include the requested unit and price range. Offer history identifies the proposing business through the author and includes all revisions in chronological order. Keep business membership stable for authors of historical offers.
-
-Dashboard responses return counts and short recent lists. Supplier counts include total and active listings, available quantity grouped by unit, received pending offers, confirmed deals and completed deals. Buyer counts include active requirements, distinct eligible matches, received pending offers, confirmed deals and completed deals. Do not sum incompatible units.
-
-Matching uses a maintained material vocabulary with normalized names. Eligibility requires the same material and category, compatible unit, sufficient available quantity and minimum quality. For eligible results, award quality 15 points when above minimum and 10 when equal. Price above the requested maximum receives zero points and is labeled outside budget. Price below the minimum receives 8 points. Unknown distance is omitted and the score is normalized as described above. Use the same computation for displayed factors and AI explanations.
-
-### Lifecycle details
-
-A listing moves from DRAFT to ACTIVE, then between ACTIVE and PAUSED until CLOSED or REMOVED. A requirement moves from DRAFT to ACTIVE to CLOSED. Publication is a distinct action. A pending offer can become SUPERSEDED, ACCEPTED, REJECTED or WITHDRAWN. A confirmed deal can become COMPLETED or CANCELLED. Terminal states cannot be reopened in the initial design.
-
-Counteroffers preserve listing, buyer and optional requirement links. Each revision has the same unit as the listing. The proposer is identified by created_by and their stable business membership. When accepting or countering, acquire the listing lock before checking the latest offer state. A unique predecessor link prevents branching. For completion and cancellation, the listing lock also serializes competing changes. A completed or cancelled deal retains its final updated_at as its transition time.
-
-### Navigation and lifecycle clarifications
-
-The header activity shortcut opens offers with pending items. It requires no notification table. Listing PUT supports the permitted pause and resume transitions for owners. The publish action is used only for drafts. Business profile access includes the current business and supplier profiles. The application derives participant identity from the signed-in user. A pending offer records its proposer through created_by. Counteroffers must come from the opposite business.
-
-The initial deal lifecycle records one terminal transition and its timestamp. If a future requirement introduces multiple deal milestones, revisit the need for an event table. The current scope needs no additional deal history table.
-
-## Current workspace and target structure
-
-The current project uses Java 21 and Maven with the application class in com.example.SARVAM_AI_HACK. Keep that package and its existing layered organization. The React app lives in frontend/ in the same repository.
-
-The inspected workspace already contains the Maven starter, six entity classes and domain enums, repositories, shared DTOs, exception handling, a V1 migration, configuration classes, and foundation tests. The frontend contains React/Vite configuration, shared components, AppShell, routes, API utilities, styles and foundation/placeholder pages. This is an inventory of files, not confirmation that all foundation checks pass. No architecture PDF was found in the workspace during this review. Runtime and test results were not verified in this documentation update.
-
-The following tree separates existing locations from feature additions. Create feature classes only when their stage needs them.
-
-§§§text
-SARVAM_AI_HACK/
-  pom.xml, mvnw, mvnw.cmd, .mvn/
-  WasteTrade-AI-Architecture.md
-  src/main/java/com/example/SARVAM_AI_HACK/
-    SarvamAiHackApplication.java         existing
-    HomeController.java                   existing
-    controller/                           feature REST controllers
-    service/                              business rules and transactions
-    repository/                           existing Spring Data repositories
-    entity/                               existing entities and enums
-    dto/                                  request and response records
-    exception/                            existing error handling
-    config/                               existing configuration
-    security/                              account session integration
-    ai/                                    Sarvam integration
-    validation/                            shared cross-field rules if needed
-  src/main/resources/
-    application.properties                existing
-    db/migration/V1__initial_schema.sql  existing
-  src/test/java/com/example/SARVAM_AI_HACK/
-    entity/, repository/, service/, controller/, dto/, exception/, ai/
-  frontend/
-    package.json, package-lock.json, tsconfig.json, vite.config.ts, index.html
-    src/
-      App.tsx, main.tsx, index.css
-      components/                         shared controls and cards
-      layouts/                            application shell
-      pages/                              feature screens
-      routes/                             route definitions
-      services/                           typed API calls
-      types/                              API contracts
-      context/, hooks/                    shared state and reusable behavior as needed
-      utils/                              formatting
-  storage/                                configured local listing images
-§§§
-
-# Nine-phase incremental development roadmap
-
-Each stage delivers its backend and frontend together. The phase numbers group related work. Stage numbers run once from 1 through 11 in dependency order. Phase 1 begins with an inventory and verification of the existing foundation. No stage requires building the entire backend or frontend first.
-
-| Phase | Scope | Stages |
-|---|---|---|
-| 1 — Foundation | The existing project starts, migrations and mappings agree, and the usable React shell builds. | 1 |
-| 2 — Accounts and businesses | Registration, login, profile editing and logout work with persisted business membership. | 2 |
-| 3 — Supply and demand | A supplier publishes a listing and a buyer publishes a requirement, with validated edits and lifecycle actions. | 3, 4 |
-| 4 — Marketplace | A buyer finds published supply with real filters, pagination and detail navigation. | 5 |
-| 5 — Matching | A buyer sees deterministic matches and accurate factor explanations for a saved requirement. | 6 |
-| 6 — Negotiation and inventory | A negotiated trade completes or cancels without duplicate deals or stock over-allocation. | 7 |
-| 7 — Sarvam assistance | Users review and edit AI-assisted drafts and translations; manual workflows remain available. | 8 |
-| 8 — Dashboards and administration | Business summaries agree with records and permitted administrative actions work. | 9, 10 |
-| 9 — Final verification | Both applications build and the full set of journeys passes with release prerequisites recorded. | 11 |
-
-
-## Shared delivery rules
-
-Apply the strict UI scope in section 11 to every page and stage completion review.
-
-- Use the existing API paths in section 14 under /api/v1. Agree on request fields, response fields, enum values and error examples before connecting the UI. Use decimal strings, UUID strings and ISO 8601 timestamps as described above.
-- Build the React screen and Spring endpoint in the same stage. Temporary fixtures may support local development, but replace them with real API calls before completion. The server owns validation, state transitions, scoring and stock calculations.
-- Apply section 16 access requirements and section 17 validation/error behavior throughout. Use the existing role and business ownership model. Detailed security implementation requires the qualified review already noted in section 16.
-- All data pages show loading, empty and retryable error states. Forms label inputs, show field errors, preserve entries on failure, prevent duplicate submission while pending and show success after a confirmed response. Confirm consequential actions.
-- Use the section 11 green-and-white design system. Desktop uses a sidebar and fluid content; tablet collapses navigation and reduces columns; mobile uses a menu drawer, stacked forms/cards and a filter sheet where needed. Keep keyboard focus visible and controls labeled. No decorative metrics, connection indicators or placeholder navigation in the finished user experience.
-- Apply Flyway migrations on PostgreSQL and keep JPA mappings aligned. Never rewrite an already applied migration. Add tables only for a justified feature.
-- A stage passes only when backend and frontend builds and relevant automated tests pass, migrations apply, validation and access behavior work, and the complete real-API UI journey succeeds. Record results and fix failures before advancing.
-
-## Phase 1 — Foundation
-
-### Stage 1 — Full-stack foundation
-
-**Objective.** Establish a runnable foundation in the existing repository.
-
-**Dependencies.** Existing project baseline.
-
-**Backend.** Retain the Maven starter, six JPA entities and repositories, shared DTOs and global error handling. Align the existing migration and mappings. Review the current starter and run the baseline checks before making changes.
-
-**Database and migrations.** Use existing V1__initial_schema.sql. Apply it on a clean PostgreSQL database and validate mappings. Add a forward migration only for a verified change to an already applied schema.
-
-**API contract.** Existing GET / returns the startup message. Shared PageResponse and ErrorResponse define the contract for later feature APIs. No system-status endpoint or dashboard is needed.
-
-**Frontend.** Use the existing frontend/ React, TypeScript, Tailwind, Router and Axios setup. Establish the green-and-white shell, navigation, typography, fields, buttons, cards and feedback. Show only available user destinations. Remove foundation-status and placeholder screens from the user journey as real screens replace them.
-
-**Controls and states.** Navigation opens real available pages. Shared controls expose labels, focus and disabled states. Do not add a developer dashboard, connection indicator, schema statistics or dummy metrics.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Verify shared validation and error behavior using tests.
-
-**Integration journey.** Start PostgreSQL, Spring Boot and Vite. Confirm the existing backend starts and frontend builds; check API connectivity through tests or development tools. Validate shared response shapes.
-
-**Automated tests.** Migration and JPA mapping tests, shared page/error tests, frontend typecheck/build and component tests for shared controls and navigation.
-
-**Files and packages.** Existing pom.xml, application.properties, entity/, repository/, dto/common/, exception/, config/, db/migration/V1__initial_schema.sql; frontend/src/App.tsx, layouts/AppShell.tsx, components/, services/api.ts, routes/, index.css.
-
-**Completion criteria.** Both applications build and start, V1 applies on a clean database, mappings validate and shared component tests pass. The shared delivery checks must also pass.
-
-**Phase 1 completion.** The existing project starts, migrations and mappings agree, and the usable React shell builds. All stages in this phase must pass their checks.
-
-## Phase 2 — Accounts and businesses
-
-### Stage 2 — Accounts and business profiles
-
-**Objective.** Enable users to manage their account and business profile.
-
-**Dependencies.** Stage 1.
-
-**Backend.** Deliver registration, login, logout, current-user profile and business profile management. A user belongs to one business and can act as supplier and buyer. Preserve the existing membership and administrative roles.
-
-**Database and migrations.** Reuse users and businesses. Keep historical authors associated with their original business. No membership table is needed for the one-business-per-user model.
-
-**API contract.** POST /auth/register with RegisterRequest → UserResponse; POST /auth/login with LoginRequest → SessionResponse; POST /auth/logout → 204; GET/PUT /users/me with UserUpdate → UserResponse; GET/PUT /businesses/{id} with BusinessUpdate → BusinessResponse. All paths use /api/v1.
-
-**Frontend.** Build Register, Login, My profile and Business profile pages. Registration submits user and business details; login starts the session and opens the appropriate signed-in destination. Profile Save calls the corresponding PUT. Logout ends the local session and returns to login.
-
-**Controls and states.** Label all inputs, show required fields and inline errors, disable duplicate submissions and preserve entries on failure. Show saved feedback after the response. Signed-out users see public pages; signed-in navigation shows actual available destinations.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Register a business and user, log in, retrieve and edit profiles, reload to verify persistence, then log out. Apply the existing access requirements in section 16.
-
-**Automated tests.** Registration and profile validation, duplicate email, session and membership behavior, persisted updates, frontend form feedback and protected navigation.
-
-**Files and packages.** controller/AuthController, UserController, BusinessController; service/UserService, BusinessService; account DTOs and existing session integration; frontend pages for accounts, context/, routes/, services/ and types/.
-
-**Completion criteria.** A new user completes registration-to-profile and logout through the real UI with persisted changes and applicable access checks. The shared delivery checks must also pass.
-
-**Phase 2 completion.** Registration, login, profile editing and logout work with persisted business membership. All stages in this phase must pass their checks.
-
-## Phase 3 — Supply and demand
-
-### Stage 3 — Supplier listings
-
-**Objective.** Enable suppliers to publish and manage material listings.
-
-**Dependencies.** Stage 2.
-
-**Backend.** Create, edit, publish, pause, resume and close listings. Support deleting unused drafts and one image per listing. Preserve referenced records and guard stock edits against confirmed reservations.
-
-**Database and migrations.** Use listings and its business/user references, image_key and status fields. No image table. No schema change is expected.
-
-**API contract.** POST /listings and PUT /listings/{id} with ListingRequest → ListingResponse; GET /listings/mine and GET /listings/{id}; POST /listings/{id}/publish and /close; DELETE /listings/{id} for unused drafts; POST /listings/{id}/image with multipart image → ImageResponse. Pause/resume uses the permitted update transition.
-
-**Frontend.** Build My listings, Listing editor and Listing details. Create opens the editor; Save creates or updates a draft. Choose image uploads after draft creation. Preview displays the buyer-facing details. Publish confirms and calls the publish action. Edit, pause/resume, close and delete-draft actions appear only when applicable.
-
-**Controls and states.** Use category, material, unit, quantity, unit price, quality, location, description and photo fields. Show upload progress, field errors and confirmation for destructive actions. Empty lists offer Create listing. Failed saves preserve form values.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Save a draft, upload a photo, preview, publish, reload and edit permitted fields. Apply ownership and lifecycle rules from sections 14 and 18.
-
-**Automated tests.** Listing validation, state transitions, image handling, ownership and persistence tests; editor, preview, upload feedback and action visibility tests.
-
-**Files and packages.** ListingController, ListingService, ImageService, ListingRepository, listing DTOs; frontend listing pages, shared form fields, listing API service and types.
-
-**Completion criteria.** A supplier completes the listing journey with a persisted image and sees the correct status and permitted actions. The shared delivery checks must also pass.
-
-### Stage 4 — Buyer requirements
-
-**Objective.** Enable buyers to publish and manage material requirements.
-
-**Dependencies.** Stage 2; shared form controls from Stage 3 where applicable.
-
-**Backend.** Create, edit, publish and close buyer requirements with category, material, quantity, unit, minimum quality, price range, location and optional description.
-
-**Database and migrations.** Use requirements with business and creator references. Reuse the existing unit, category and quality values. No new table.
-
-**API contract.** POST /requirements and PUT /requirements/{id} with RequirementRequest → RequirementResponse; GET /requirements and GET /requirements/{id}; POST /requirements/{id}/publish and /close.
-
-**Frontend.** Build My requirements, Requirement editor and details. Create opens the editor, Save persists a draft, Preview shows the request and Publish confirms it. Edit and Close use the corresponding APIs. Reuse listing fields where their meaning matches.
-
-**Controls and states.** Show minimum and maximum price with the unit, validate their order and require a positive quantity. Empty state offers Create requirement. Keep entries after errors and show success after save or publication.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Publish a requirement, reload it, edit permitted fields and close it. Apply business ownership and status rules.
-
-**Automated tests.** Price range, quantity, state and ownership tests; frontend form validation, loading and feedback tests.
-
-**Files and packages.** RequirementController, RequirementService, RequirementRepository, requirement DTOs; frontend requirement pages, form fields, API service and types.
-
-**Completion criteria.** A buyer can publish and manage a real requirement from the UI with correct persisted values. The shared delivery checks must also pass.
-
-**Phase 3 completion.** A supplier publishes a listing and a buyer publishes a requirement, with validated edits and lifecycle actions. All stages in this phase must pass their checks.
-
-## Phase 4 — Marketplace
-
-### Stage 5 — Marketplace discovery
-
-**Objective.** Enable buyers to discover published supply.
-
-**Dependencies.** Stage 3.
-
-**Backend.** Search active listings by material and filter by category, quantity, price, quality and city. Support bounded pagination and defined sorting. Return supplier and listing details.
-
-**Database and migrations.** Reuse listings and businesses and the existing browse index. Add an index through a forward migration only if query evidence warrants it.
-
-**API contract.** GET /marketplace with search, filters, sort, page and size → PageResponse<ListingSummary>; GET /listings/{id} → ListingResponse; GET /businesses/{id} → BusinessResponse. Use the existing detail APIs.
-
-**Frontend.** Build Marketplace with search, category choices, filter controls, sort and pagination. Apply and Reset update the query; View listing opens details and View supplier opens the business profile. Cards show photo, material, supplier, location, available quantity and unit price.
-
-**Controls and states.** Use real results only. Show loading, no-results with Reset, retry on failure and current page information. Changing filters resets the page. Use a mobile filter sheet and stacked cards.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Search published records, combine filters, change page and open details. Exclude drafts, closed and removed listings from discovery.
-
-**Automated tests.** Query, filter, pagination and visibility tests; frontend filter reset, loading, empty, error and detail navigation tests.
-
-**Files and packages.** MarketplaceController, MarketplaceService, listing queries and summary DTOs; frontend MarketplacePage, MaterialCard, FilterBar, Pagination and marketplace service.
-
-**Completion criteria.** A buyer can discover and inspect a real published listing using working filters on desktop and mobile. The shared delivery checks must also pass.
-
-**Phase 4 completion.** A buyer finds published supply with real filters, pagination and detail navigation. All stages in this phase must pass their checks.
-
-## Phase 5 — Matching
-
-### Stage 6 — Deterministic matching
-
-**Objective.** Rank suitable supply for a saved buyer requirement.
-
-**Dependencies.** Stages 3, 4 and 5.
-
-**Backend.** Compute eligible listings for a buyer requirement in Java using the compatibility and scoring rules in section 18. Exclude same-business and insufficient-stock listings. Return score factors and optional distance with stable ordering. AI never determines matches.
-
-**Database and migrations.** Compute from listings and requirements on demand. No match table or stored score.
-
-**API contract.** GET /matches?requirementId={id} with pagination → PageResponse<MatchResponse>. Include listing summary, score, factor breakdown and distanceKm when known. The requirement belongs to the current business.
-
-**Frontend.** Build Matches with a requirement selector, match cards and expandable score details. Selecting a requirement fetches its matches. View listing opens the existing detail page. Explain unknown distance and out-of-budget prices using returned factors.
-
-**Controls and states.** Provide a link to create a requirement when none exists, a no-matches state for valid searches and retry on failure. Do not invent scores in React. Offer actions become available with the trade workflow.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Use known listing and requirement pairs to compare eligibility, stock and score factors with the displayed results.
-
-**Automated tests.** Material, unit, quality, quantity, price, distance and tie-break tests; frontend selector and score rendering tests.
-
-**Files and packages.** MatchingService, MatchController, match DTOs and tests; frontend MatchesPage, MatchCard, matching service and types.
-
-**Completion criteria.** The buyer sees repeatable, explainable matches from current data and incompatible listings are excluded. The shared delivery checks must also pass.
-
-**Phase 5 completion.** A buyer sees deterministic matches and accurate factor explanations for a saved requirement. All stages in this phase must pass their checks.
-
-## Phase 6 — Negotiation and inventory
-
-### Stage 7 — Negotiation, deals and inventory
-
-**Objective.** Enable a complete negotiated trade with correct inventory.
-
-**Dependencies.** Stages 3, 5 and 6.
-
-**Backend.** Implement offers, immutable counteroffer revisions, rejection, withdrawal and acceptance. Acceptance creates a confirmed deal and reserves stock in the same transaction. Complete or cancel deals using the inventory rules in section 19. Preserve negotiation history and prevent over-allocation.
-
-**Database and migrations.** Use offers and deals, including unique predecessor and accepted-offer links. Derive reservations from confirmed deals and reduce remaining stock on completion. No inventory table.
-
-**API contract.** POST /offers with OfferRequest; GET /offers and /offers/{id} → paged offers or OfferHistoryResponse; POST /offers/{id}/counter with CounterRequest, and /accept, /reject, /withdraw → OfferResponse or DealResponse on acceptance. GET /deals and /deals/{id}; POST /deals/{id}/complete and /cancel → DealResponse.
-
-**Frontend.** Add Express interest to listing and match details, opening quantity and unit-price terms. Build sent/received offers, chronological history, counter form, accept/reject/withdraw actions, deal list and detail. Show available and reserved stock and confirm completion or cancellation.
-
-**Controls and states.** Only show actions valid for the current participant and state. Display units and agreed terms. Disable pending submissions, refresh after actions and explain stock conflicts with a retry or return to details.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Run offer → counter → accept → complete and a separate cancellation. Verify stock and history in PostgreSQL. Test simultaneous acceptance against limited supply and preserve access to existing deals after listing closure.
-
-**Automated tests.** State transitions, ownership, duplicate acceptance, concurrent reservations, completion and cancellation using separate PostgreSQL transactions; frontend negotiation and conflict recovery tests.
-
-**Files and packages.** OfferController, DealController, OfferService, DealService, OfferRepository, DealRepository and listing lock query; frontend offer/deal pages, terms form, history and API services.
-
-**Completion criteria.** A real trade completes or cancels with correct stock, one deal per accepted offer and no over-allocation under concurrency. The shared delivery checks must also pass.
-
-**Phase 6 completion.** A negotiated trade completes or cancels without duplicate deals or stock over-allocation. All stages in this phase must pass their checks.
-
-## Phase 7 — Sarvam assistance
-
-### Stage 8 — Sarvam AI assistance
-
-**Objective.** Add optional AI assistance to existing manual workflows.
-
-**Dependencies.** Stages 3, 4 and 6.
-
-**Backend.** Integrate Saaras speech-to-text, Mayura translation and Sarvam 105B draft extraction and match explanations in ai/. Validate returned draft fields; explanations use computed match factors. Provider failure must not change business records. Preserve the integration requirements in section 15.
-
-**Database and migrations.** No AI tables. Persist only through the existing listing and requirement workflows after user review.
-
-**API contract.** POST /ai/transcribe with multipart audio → TranscriptResponse; POST /ai/translate with TranslateRequest → TranslateResponse; POST /ai/draft with DraftInput → DraftResponse; POST /ai/explain with MatchExplanationRequest → ExplanationResponse.
-
-**Frontend.** Add voice capture and transcript review to listing and requirement editors, optional natural-language draft input, translation controls for supported language pairs and Explain match on match details. Apply suggestions to editable fields. The existing Publish action remains the only publication step.
-
-**Controls and states.** Show recording and processing states, allow cancel or retry, preserve manual input on failure and identify suggested fields. Review translations before replacing text. Do not add a separate chatbot.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Exercise speech → transcript → editable draft → preview → publish, translation review and match explanation. Verify provider limits against official documentation and test the manual fallback.
-
-**Automated tests.** Mock valid, malformed, empty, timeout and rate-limit responses. Test editable suggestions, cancellation, unsupported translation pairs and no automatic publication.
-
-**Files and packages.** ai/ Sarvam client, service and provider DTOs; AiController; frontend AI controls and review components, typed AI service and existing editors/match details.
-
-**Completion criteria.** All three capabilities work when configured, users explicitly confirm publication, and provider failures leave manual workflows usable. The shared delivery checks must also pass.
-
-**Phase 7 completion.** Users review and edit AI-assisted drafts and translations; manual workflows remain available. All stages in this phase must pass their checks.
-
-## Phase 8 — Dashboards and administration
-
-### Stage 9 — Supplier and buyer dashboards
-
-**Objective.** Summarize real business activity for suppliers and buyers.
-
-**Dependencies.** Stages 2–7.
-
-**Backend.** Aggregate existing activity for the current business. Supplier metrics include total and active listings, available quantity by unit, received offers and active/completed deals. Buyer metrics include active requirements, available matches, offers and active/completed deals.
-
-**Database and migrations.** No dashboard or statistics tables. Aggregate existing records and keep unlike quantity units separate.
-
-**API contract.** GET /dashboard → DashboardResponse with relevant counts and short recent lists. Use existing detail APIs for linked records.
-
-**Frontend.** Build one dashboard with supplier and buyer views for users who perform both roles. Show up to four useful summary cards at once, recent listings or requirements, pending offers and active deals. Link each summary or item to its existing management view.
-
-**Controls and states.** Use Create listing or Create requirement as the relevant primary action. Show real zero counts and useful empty states. Loading and retry belong to the dashboard data view. Avoid decorative charts, dummy metrics and developer status cards.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Compare counts and recent items against known business records. Open linked views and verify quantities are grouped by unit.
-
-**Automated tests.** Aggregation, empty-business and business-scoping tests; frontend card, navigation and failure-state tests.
-
-**Files and packages.** DashboardController, DashboardService, DashboardResponse; frontend DashboardPage, relevant summary components and dashboard service.
-
-**Completion criteria.** Dashboard values match the current business records and all displayed actions lead to working features. The shared delivery checks must also pass.
-
-### Stage 10 — Administration
-
-**Objective.** Provide the agreed platform administration functions.
-
-**Dependencies.** Stages 2 and 3; reuse the established dashboard shell.
-
-**Backend.** Provide the existing admin functions for viewing users, changing account status, reviewing listings, removing inappropriate listings from discovery and viewing basic platform counts. Preserve referenced deal history.
-
-**Database and migrations.** Reuse users, listings and existing records. No moderation or statistics tables are introduced.
-
-**API contract.** GET /admin/users and GET /admin/listings → paged results; PATCH /admin/users/{id} with AccountStatusRequest → UserResponse; POST /admin/listings/{id}/remove with RemovalRequest → ListingResponse; GET /admin/stats → PlatformStats.
-
-**Frontend.** Build admin Users, Listings and platform summary views. Provide pagination and status labels. Account status and Remove listing controls open confirmation dialogs and call the corresponding actions. Refresh the affected row and counts after success.
-
-**Controls and states.** Show only approved admin navigation. Explain the effect of each action, disable duplicate submissions, retain the current list on failure and show retry. Empty tables explain that no records are present.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Validate inputs and lifecycle transitions on the server; limit changes to the permitted business or participant.
-
-**Integration journey.** Use an administrative account to change an account status and remove a listing from discovery. Verify ordinary users cannot perform administrative actions and existing deals remain available.
-
-**Automated tests.** Role behavior, account status, listing removal and count tests; frontend admin navigation, confirmations and error handling tests.
-
-**Files and packages.** AdminController, AdminService and admin DTOs; frontend admin pages, table actions, confirmation dialogs and admin service.
-
-**Completion criteria.** Permitted administrative actions work against actual records, ordinary users cannot perform them and platform counts are accurate. The shared delivery checks must also pass.
-
-**Phase 8 completion.** Business summaries agree with records and permitted administrative actions work. All stages in this phase must pass their checks.
-
-## Phase 9 — Final verification
-
-### Stage 11 — Final verification and release preparation
-
-**Objective.** Verify the complete application and prepare for release.
-
-**Dependencies.** Stages 1–10.
-
-**Backend.** Verify all implemented business workflows, migrations, transaction outcomes and error responses. Document runtime prerequisites and arrange the required qualified release review described in section 16. Correct verified defects within existing scope.
-
-**Database and migrations.** Apply migrations to a clean PostgreSQL database and verify upgrade compatibility. Use forward migrations for corrections to applied schema. No new feature tables.
-
-**API contract.** Verify all existing /api/v1 contracts, status codes and DTOs against actual responses. Add no new endpoint solely for verification.
-
-**Frontend.** Review all existing pages at desktop, tablet and mobile widths. Exercise keyboard navigation, labels, dialogs, form errors, loading, empty and success states. Remove obsolete placeholder navigation and temporary fixtures.
-
-**Controls and states.** Check real controls across account, listing, requirement, marketplace, matching, trade, AI, dashboard and admin journeys. Fix broken links and actions; do not add placeholder screens.
-
-**Validation and access.** Apply the existing section 16 access requirements and section 17 error contract. Verify the established access and validation behavior in the complete journeys.
-
-**Integration journey.** Run complete journeys against the actual backend and PostgreSQL, including concurrent acceptance and AI provider failure. Verify startup and deployment documentation.
-
-**Automated tests.** Run backend unit and PostgreSQL integration tests, frontend typecheck/build and component tests, and browser journeys. Record results and any environment-dependent checks.
-
-**Files and packages.** Existing tests, frontend tests, README and deployment documentation as needed during implementation; application changes only for verified defects.
-
-**Completion criteria.** Both builds and relevant automated suites pass, core journeys work at all supported widths, and release prerequisites and outstanding review items are documented. The shared delivery checks must also pass.
-
-**Phase 9 completion.** Both applications build and the full set of journeys passes with release prerequisites recorded. All stages in this phase must pass their checks.
-
-## Stage handoff and final journeys
-
-For each stage, record changed files, applied migrations, API contract changes, automated test results and evidence of the real UI-to-database journey. Record unresolved limitations before proceeding. Keep earlier journeys working as new features are added.
-
-Final verification covers account registration and profile editing; listing publication with image and marketplace discovery; requirement publication and matching; offer and counteroffer acceptance; deal completion and cancellation; competing reservations against limited stock; AI draft review and provider failure; dashboard and admin accuracy; and responsive keyboard and mobile use.
+For the SSE load test, `--stable-ui` builds a private development-mode bundle into the isolated run directory and serves it on loopback without a dev reload socket. This avoids changing the production build. The controlled comparison uses the archived baseline JAR with `--load=baseline` separately. Do not compare candidate results to a baseline invocation that still overrides its JAR with the candidate. The frontend has typecheck and build scripts. Browser acceptance lives in the root tests directory.
+
+### Coverage and candidate results
+
+| Evidence | What it establishes |
+|---|---|
+| Maven and frontend | 66 Maven tests passed with no failures, errors or skips. Fresh executable JAR, TypeScript and Vite build passed. Vite reported the existing chunk-size warning |
+| Isolation, clean and upgrade | Three isolation checks and the read queue suite passed. Flyway initialized a clean PostgreSQL cluster. A populated V2 upgrade preserved timestamps, open bounds and historical offer and deal references |
+| Connected application | At phone, tablet and desktop widths, future stock and demand became eligible, explanation respected ownership, a buyer accepted a 40 kg counter, reserved the remaining 60 kg from another supplier, cancelled it, completed 40 kg and reached expiry with 60 kg unmet. Checked browser values against API and SQL |
+| Concurrency and access | Stale revisions and supplied stale timestamps failed. Competing buyers, competing suppliers, competing terminal actions and closure while locked preserved inventory and coverage. Independent clock and mobile checks passed after the header fix |
+| Recovery | Controlled AI failure left manual edits available. Loading, keyboard retry, admin removal, denied access and real short JWT expiry passed. Image replacement, rollback, draft deletion, races and same-directory restart passed locally |
+| Calendar and rendering | Seven mounted pages crossed a simulated start under both transports. Dashboard, empty-to-populated views, match counts, notices, editor focus, draft, scroll and confirmation survived. Prior scoped runs cover expiry, three-day warnings, deduplication, hidden tabs, filters, pagination and unchanged images |
+| Query and delivery measurements | Representative PostgreSQL plans covered stock, demand and latest-thread history. The 800-read comparison measured combined p95 of 214 ms against 186 ms on the archived build. See the enhancement plan for timing samples and load evidence |
+
+The Maven tests cover entities, DTOs, validation, JWT, exceptions, services and provider parsing. `tests/stage1.mjs` dispatches corrective journey modules, image tests, the Stage 5 matrix and load tests, and E1–E7 modules. Earlier evidence is reused only where the behavior is unchanged. E7 exercised a loopback Sarvam stand-in, including failure behavior. No external model quality, live key, service quota or provider latency was verified.
+
+## 18. Release gates
+
+- **D8** requires representative Render and Vercel routing, origins, proxy behavior, buffering, stream timeouts, reconnect, capacity and multi-instance propagation checks. Live delivery is process-local. Do not enable production flags on the strength of local timings.
+- **D9** keeps notifications contextual and session-scoped. A persistent inbox, external messaging and durable receipts remain outside scope.
+- **D10** requires a durable private volume, backup and restore proof, retention and cleanup review. Local restart coverage does not establish service redeploy persistence.
+- **D11** requires the qualified review in §16 and the owner's release decision. Validate real Sarvam separately with authorization and test material. Rehearse migration and rollback with backups before release.
+- **E1 data restrictions** remain in force. No real data classification or deletion follows from isolated verification. A production manifest, review and explicit authorization are separate work.
+
+The local evidence covers the candidate and stated test environment. It does not authorize a deployment, production cleanup or a release.

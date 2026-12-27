@@ -1,5 +1,9 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead } from '../services/live';
+import { useCurrentView, useDraftGuard } from '../services/viewLifecycle';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { ArrowLeft, Loader2, Upload } from 'lucide-react';
 import {
   AiAssistPanel,
@@ -24,8 +28,13 @@ import {
 import type { DraftResponse } from '../types/ai';
 import type { MaterialCategory, MaterialUnit, QualityGrade } from '../types/api';
 import type { ListingResponse } from '../types/trade';
+import { formatQuantity } from '../utils/format';
+
+import { DateFields, DateRange, marketToday } from '../components/BusinessDates';
 
 interface ListingFormState {
+  start: string;
+  end: string;
   category: MaterialCategory;
   material: string;
   unit: MaterialUnit;
@@ -38,7 +47,9 @@ interface ListingFormState {
   description: string;
 }
 
-const initialForm: ListingFormState = {
+const blankForm: ListingFormState = {
+  start: '',
+  end: '',
   category: 'METAL',
   material: '',
   unit: 'KG',
@@ -51,6 +62,23 @@ const initialForm: ListingFormState = {
   description: '',
 };
 
+function toForm(data: ListingResponse): ListingFormState {
+  return {
+    category: data.category,
+    material: data.material,
+    unit: data.unit,
+    quantity: data.remainingQuantity,
+    pricePerUnit: data.pricePerUnit,
+    quality: data.quality,
+    start: data.availableFrom ?? '',
+    end: data.availableUntil ?? '',
+    location: data.location,
+    latitude: data.latitude ?? '',
+    longitude: data.longitude ?? '',
+    description: data.description,
+  };
+}
+
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -59,8 +87,10 @@ export function ListingFormPage() {
   const isEditing = Boolean(id);
   const navigate = useNavigate();
 
+  const [initialForm] = useState(() => ({ ...blankForm, start: marketToday() }));
   const [form, setForm] = useState<ListingFormState>(initialForm);
   const [savedListing, setSavedListing] = useState<ListingResponse | null>(null);
+  const [conflict, setConflict] = useState<ListingResponse | null>(null);
   const [loading, setLoading] = useState(isEditing);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -71,32 +101,60 @@ export function ListingFormPage() {
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [imageError, setImageError] = useState<string | null>(null);
   const [imageVersion, setImageVersion] = useState(0);
+  const [locallyUploadedImage, setLocallyUploadedImage] = useState(false);
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
-  useEffect(() => {
-    if (!id) return;
-    setLoading(true);
-    fetchListing(id)
-      .then((data) => {
-        setSavedListing(data);
-        setForm({
-          category: data.category,
-          material: data.material,
-          unit: data.unit,
-          quantity: data.remainingQuantity,
-          pricePerUnit: data.pricePerUnit,
-          quality: data.quality,
-          location: data.location,
-          latitude: data.latitude ?? '',
-          longitude: data.longitude ?? '',
-          description: data.description,
-        });
-      })
-      .catch((err) => setFormError(extractErrorMessage(err)))
-      .finally(() => setLoading(false));
-  }, [id]);
 
+  const [unavailable, setUnavailable] = useState(false);
+  useLiveRead(id, h => h.ids.listingId === id, async (signal, background) => {
+    if (!id) return;
+    if (!background) setLoading(true);
+    try {
+      const data = await fetchListing(id, signal);
+      if (obsolete(signal)) return;
+      setUnavailable(false);
+      if (background && savedListing) {
+        if (data.revision !== savedListing.revision) {
+          setConflict(previous => previous?.revision === data.revision && previous.reservedQuantity === data.reservedQuantity ? previous : data);
+          setPublishDialogOpen(false);
+        } else if (data.reservedQuantity !== savedListing.reservedQuantity ||
+                   JSON.stringify(data.eligibility) !== JSON.stringify(savedListing.eligibility)) {
+          setSavedListing(data);
+        }
+        return;
+      }
+      setSavedListing(data);
+      setForm(toForm(data));
+    } catch (err) {
+      if (obsolete(signal)) return;
+      setUnavailable(true);
+      setFormError(extractErrorMessage(err));
+    } finally {
+      if (!obsolete(signal)) setLoading(false);
+    }
+  }, Boolean(id));
+
+  const locked = Boolean(unavailable || conflict || (id && savedListing?.id !== id)
+    || savedListing?.status === 'CLOSED' || savedListing?.status === 'REMOVED');
+  const busy = uploading || publishing || saving;
+
+  const reconcile = () => {
+    if (!conflict || !savedListing) return;
+    // Rebase only deliberately edited fields. An old quantity must never silently restock a listing.
+    const original = toForm(savedListing);
+    const latest = toForm(conflict);
+    for (const key of Object.keys(original) as (keyof ListingFormState)[]) {
+      if (key !== 'quantity' && form[key] !== original[key]) Object.assign(latest, { [key]: form[key] });
+    }
+    setForm(latest);
+    setSavedListing(conflict);
+    setConflict(null);
+    setFormError(null);
+    setSuccessMessage('Using the latest stock. Review your changes and adjust the quantity if needed before saving.');
+  };
+
+  const currentView = useCurrentView(id);
   const isDirty = savedListing
     ? form.category !== savedListing.category ||
       form.material.trim() !== savedListing.material ||
@@ -104,11 +162,14 @@ export function ListingFormPage() {
       form.quantity.trim() !== savedListing.remainingQuantity ||
       form.pricePerUnit.trim() !== savedListing.pricePerUnit ||
       form.quality !== savedListing.quality ||
+      form.start !== (savedListing.availableFrom ?? '') || form.end !== (savedListing.availableUntil ?? '') ||
       form.location.trim() !== savedListing.location ||
       (form.latitude.trim() || '') !== (savedListing.latitude ?? '') ||
       (form.longitude.trim() || '') !== (savedListing.longitude ?? '') ||
       form.description.trim() !== savedListing.description
     : false;
+
+  const markSaved = useDraftGuard(isDirty || (!savedListing && JSON.stringify(form) !== JSON.stringify(initialForm)));
 
   const validate = (): Record<string, string> => {
     const errors: Record<string, string> = {};
@@ -118,6 +179,8 @@ export function ListingFormPage() {
     if (!form.pricePerUnit.trim() || Number(form.pricePerUnit) <= 0)
       errors.pricePerUnit = 'Price per unit must be greater than zero.';
     if (!form.location.trim()) errors.location = 'Location is required.';
+    if (!form.start && (!savedListing || Boolean(savedListing.availableFrom))) errors.window = 'Choose a start date.';
+    else if (form.end && form.end < form.start) errors.window = 'End date must be on or after the start date.';
     if (!form.description.trim()) errors.description = 'Description is required.';
     const hasLat = form.latitude.trim().length > 0;
     const hasLon = form.longitude.trim().length > 0;
@@ -130,6 +193,7 @@ export function ListingFormPage() {
 
   const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy || locked) return;
     setSuccessMessage(null);
     setFormError(null);
     const errors = validate();
@@ -150,23 +214,39 @@ export function ListingFormPage() {
         pricePerUnit: form.pricePerUnit.trim(),
         quality: form.quality,
         location: form.location.trim(),
+        availableFrom: form.start || undefined,
+        availableUntil: form.end || null,
         latitude: form.latitude.trim() || null,
         longitude: form.longitude.trim() || null,
         description: form.description.trim(),
       };
       if (isEditing && id) {
-        const updated = await updateListing(id, payload);
+        if (!savedListing) return;
+        const updated = await updateListing(id, { ...payload, revision: savedListing.revision });
+        if (!currentView()) return;
         setSavedListing(updated);
+        setForm(toForm(updated));
         setSuccessMessage('Listing updated.');
       } else {
         const created = await createListingDraft(payload);
+        if (!currentView()) return;
         setSavedListing(created);
+        markSaved();
         setSuccessMessage('Draft saved. You can now add a photo and publish.');
         navigate(`/listings/${created.id}/edit`, { replace: true });
       }
     } catch (err) {
       setFieldErrors(extractFieldErrors(err));
       setFormError(extractErrorMessage(err));
+      if (id && isAxiosError(err) && err.response?.status === 409) {
+        try {
+          const current = await fetchListing(id);
+          if (current.revision !== savedListing?.revision) setConflict(current);
+          else setSavedListing(current);
+        } catch (refreshError) {
+          setFormError(extractErrorMessage(refreshError));
+        }
+      }
     } finally {
       setSaving(false);
     }
@@ -175,7 +255,7 @@ export function ListingFormPage() {
   const handleImageSelect = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file || !savedListing) return;
+    if (!file || !savedListing || busy || locked) return;
 
     setImageError(null);
     if (!ALLOWED_TYPES.includes(file.type)) {
@@ -191,13 +271,27 @@ export function ListingFormPage() {
     setUploadProgress(0);
     try {
       await uploadListingImage(savedListing.id, file, setUploadProgress);
-      setSavedListing((prev) => (prev ? { ...prev, hasImage: true } : prev));
-      setImageVersion((v) => v + 1);
+      if (!currentView()) return;
       setSuccessMessage('Listing photo uploaded.');
+      try {
+        const latest = await fetchListing(savedListing.id);
+        if (currentView()) {
+          if (latest.revision === savedListing.revision + 1) {
+            setSavedListing(latest);
+            setConflict(previous => previous?.revision === latest.revision ? null : previous);
+          } else setConflict(latest);
+        }
+      } catch {
+        // Only synthesize a refresh when the committed version could not be read.
+        if (!currentView()) return;
+        setLocallyUploadedImage(true);
+        setImageVersion(v => v + 1);
+        setImageError('Photo saved. Listing details could not be refreshed. Review stock before saving changes.');
+      }
     } catch (err) {
-      setImageError(extractErrorMessage(err));
+      if (currentView()) setImageError(extractErrorMessage(err));
     } finally {
-      setUploading(false);
+      if (currentView()) setUploading(false);
     }
   };
 
@@ -207,6 +301,7 @@ export function ListingFormPage() {
     setFormError(null);
     try {
       const updated = await publishListing(savedListing.id);
+      if (!currentView()) return;
       setSavedListing(updated);
       setPublishDialogOpen(false);
       setSuccessMessage('Listing published and now active.');
@@ -243,6 +338,26 @@ export function ListingFormPage() {
         <>
           {successMessage && <InlineAlert tone="success">{successMessage}</InlineAlert>}
           {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
+          {conflict && (
+            <div id="listing-conflict" tabIndex={-1}>
+              <InlineAlert title="Listing changed since you opened it" tone="warning">
+              <p>
+                Current stock is {formatQuantity(conflict.remainingQuantity, conflict.unit)} remaining,
+                {' '}{formatQuantity(conflict.reservedQuantity, conflict.unit)} reserved and
+                {' '}{formatQuantity(conflict.availableQuantity, conflict.unit)} unreserved.
+              </p>
+              <DateRange start={conflict.availableFrom} end={conflict.availableUntil} />
+              {conflict.status === 'CLOSED' || conflict.status === 'REMOVED' ? (
+                <p>This listing is {conflict.status.toLowerCase()} and can no longer be edited.</p>
+              ) : (
+                <>
+                  <p>Your draft is still below. Use the current quantity and keep your other edits for review.</p>
+                  <Button variant="secondary" onClick={reconcile}>Use current stock and review</Button>
+                </>
+              )}
+              </InlineAlert>
+            </div>
+          )}
 
           {(!savedListing || savedListing.status === 'DRAFT') && (
             <AiAssistPanel
@@ -268,12 +383,18 @@ export function ListingFormPage() {
               <h2 className="text-lg font-semibold text-ink">Material details</h2>
               {savedListing && (
                 <StatusBadge
-                  label={savedListing.status}
+                  label={savedListing.status === 'ACTIVE' ? 'Published' : savedListing.status}
                   tone={savedListing.status === 'ACTIVE' ? 'success' : 'neutral'}
                 />
               )}
             </div>
 
+            {savedListing && !conflict && (
+              <p className="mb-4 text-sm text-secondary">
+                Remaining stock includes {formatQuantity(savedListing.reservedQuantity, savedListing.unit)} reserved.
+                {' '}Enter the remaining total when restocking.
+              </p>
+            )}
             <form onSubmit={handleSave} noValidate className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <FormField id="lst-category" label="Category" required error={fieldErrors.category}>
@@ -370,6 +491,13 @@ export function ListingFormPage() {
                 </FormField>
               </div>
 
+              {savedListing && <p className="min-h-10 text-sm text-secondary sm:min-h-5">Saved status · {savedListing.eligibility.reason ?? "Active"}</p>}
+              <DateFields start={form.start} end={form.end} required={(!savedListing || Boolean(savedListing.availableFrom))}
+                error={fieldErrors.window} change={(start, end) => {
+                  setForm(prev => ({ ...prev, start, end }));
+                  setFieldErrors(prev => ({ ...prev, window: '' }));
+                }} />
+
               <FormField id="lst-location" label="Location" required error={fieldErrors.location}>
                 <input
                   id="lst-location"
@@ -421,9 +549,9 @@ export function ListingFormPage() {
               </FormField>
 
               <div className="flex flex-col items-end gap-2 pt-2">
-                {savedListing?.status === 'DRAFT' && isDirty && (
+                {savedListing?.status === 'DRAFT' && (isDirty || Number(savedListing.remainingQuantity) === 0) && (
                   <p className="text-xs text-amber-800">
-                    Save your changes before publishing this listing.
+                    {Number(form.quantity) === 0 ? 'Add stock before publishing.' : 'Save your changes before publishing this listing.'}
                   </p>
                 )}
                 <div className="flex flex-wrap justify-end gap-2">
@@ -432,13 +560,13 @@ export function ListingFormPage() {
                       <Button variant="secondary">Preview</Button>
                     </Link>
                   )}
-                  <Button type="submit" isLoading={saving}>
+                  <Button type="submit" disabled={busy || locked} isLoading={saving}>
                     {isEditing ? 'Save changes' : 'Save draft'}
                   </Button>
                   {savedListing?.status === 'DRAFT' && (
                     <Button
                       variant="secondary"
-                      disabled={isDirty || saving}
+                      disabled={isDirty || busy || locked || Number(savedListing.remainingQuantity) === 0}
                       onClick={() => setPublishDialogOpen(true)}
                     >
                       Publish listing
@@ -466,9 +594,9 @@ export function ListingFormPage() {
                 <div className="overflow-hidden rounded-[10px] border border-border-subtle">
                   <ListingImage
                     listingId={savedListing.id}
-                    hasImage={savedListing.hasImage}
+                    hasImage={(conflict ?? savedListing).hasImage || locallyUploadedImage}
                     alt={savedListing.material}
-                    version={imageVersion}
+                    version={`${(conflict ?? savedListing).imageVersion ?? ''}:${imageVersion}`}
                   />
                 </div>
                 <div className="space-y-3">
@@ -479,7 +607,7 @@ export function ListingFormPage() {
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
                       onChange={handleImageSelect}
-                      disabled={uploading}
+                      disabled={busy || locked}
                       className="sr-only"
                     />
                   </label>

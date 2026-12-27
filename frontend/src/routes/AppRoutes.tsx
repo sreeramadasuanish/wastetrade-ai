@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { createBrowserRouter, Navigate, Route, createRoutesFromElements } from 'react-router-dom';
 import { AppShell } from '../layouts/AppShell';
 import { AuthLayout } from '../layouts/AuthLayout';
 import { AdminPage } from '../pages/AdminPage';
@@ -22,9 +22,8 @@ import { RequirementFormPage } from '../pages/RequirementFormPage';
 import { AdminRoute } from './AdminRoute';
 import { ProtectedRoute } from './ProtectedRoute';
 
-export function AppRoutes() {
-  return (
-    <Routes>
+export const appRouter = createBrowserRouter(createRoutesFromElements(
+    <Route>
       <Route element={<AuthLayout />}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
@@ -56,6 +55,5 @@ export function AppRoutes() {
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
-  );
-}
+    </Route>
+  ));

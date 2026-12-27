@@ -1,3 +1,4 @@
+import { obsolete } from './readQueue';
 import axios from 'axios';
 import type { ErrorResponse } from '../types/api';
 
@@ -22,8 +23,10 @@ export function getStoredToken(): string | null {
 }
 
 export function setStoredToken(token: string): void {
+  profileRevision = undefined;
   try {
     window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    window.sessionStorage.removeItem('wt.calendar.seen');
   } catch {
     // Ignore storage errors in restricted browsing modes
   }
@@ -32,6 +35,7 @@ export function setStoredToken(token: string): void {
 export function clearStoredToken(): void {
   try {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.sessionStorage.removeItem('wt.calendar.seen');
   } catch {
     // Ignore storage errors
   }
@@ -49,18 +53,61 @@ apiClient.interceptors.request.use((config) => {
   const token = getStoredToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+    if (combineCalendar && config.method === "get" &&
+        ((location.pathname === "/matches" && config.url === "/api/v1/requirements") ||
+         (location.pathname === "/admin" && config.url === "/api/v1/admin/stats")))
+      config.params = {...config.params, withCalendar:true};
   }
   return config;
 });
 
+type CalendarObserver = (clock: string, activity?: unknown, snapshot?: boolean) => void;
+let calendarObserver: CalendarObserver | undefined;
+let combineCalendar = false;
+export let businessDay: string | undefined;
+let marketStamp = -1;
+export function acceptClock(clock:string) {
+  const [time,date,zone,next]=clock.split('|');
+  if (zone!=='Asia/Kolkata' || !Number.isFinite(Number(time)) || Number(time)<marketStamp || !(Number(next)>Number(time))) return false;
+  businessDay=date;
+  marketStamp=Number(time);
+  return true;
+}
+export function watchCalendar(observer?: CalendarObserver) {
+  calendarObserver = observer;
+  if (!observer) { combineCalendar = false; businessDay = undefined; marketStamp = -1; }
+}
+export function combineCalendarReads(enabled: boolean) { combineCalendar = enabled; }
+
+let profileRevision: string | undefined;
+let profileChanged: (() => void) | undefined;
+
+export function onProfileRevisionChanged(handler?: () => void) {
+  profileChanged = handler;
+}
+
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const attached = response.config.params?.withCalendar && response.data?.activity;
+    if (attached) response.data = response.data.result;
+    const clock = response.headers['x-market-clock'];
+    if (clock && response.config.headers.Authorization === `Bearer ${getStoredToken()}` && !obsolete(response.config.signal as AbortSignal)) {
+      if (calendarObserver) calendarObserver(clock, attached, response.config.url === '/api/v1/live/calendar');
+      else acceptClock(clock);
+    }
+    const revision = response.headers['x-profile-revision'];
+    if (revision && response.config.headers.Authorization === `Bearer ${getStoredToken()}`) {
+      if (response.config.url === '/api/v1/users/me') profileRevision = revision;
+      else if (profileRevision !== revision) profileChanged?.();
+    }
+    return response;
+  },
   (error) => {
     if (axios.isAxiosError(error) && error.response?.status === 401) {
       const requestUrl = error.config?.url ?? '';
       const isAuthEntry =
         requestUrl.includes('/auth/login') || requestUrl.includes('/auth/register');
-      if (!isAuthEntry && getStoredToken()) {
+      if (!isAuthEntry && getStoredToken() && error.config?.headers.Authorization === `Bearer ${getStoredToken()}`) {
         clearStoredToken();
         unauthorizedHandler?.();
       }
@@ -68,6 +115,10 @@ apiClient.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+export function uncertainMutation(error: unknown): boolean {
+  return axios.isAxiosError(error) && (!error.response || error.response.status >= 500 || error.response.status === 408);
+}
 
 export function extractErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {

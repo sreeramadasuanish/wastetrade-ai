@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead, negotiation } from '../services/live';
+import { useCallback, useState } from 'react';
+import { TradeFilters, useTradeQuery } from '../components/TradeFilters';
 import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import {
@@ -32,41 +35,57 @@ const tabs: { value: OfferDirection; label: string }[] = [
 ];
 
 export function OffersPage() {
+  const {params, page, setPage, filters, apply} = useTradeQuery();
+  const direction = tabs.find(tab => tab.value === params.get('direction'))?.value ?? 'all';
+  const rawRole = params.get('role');
+  const role = rawRole==='supplier'||rawRole==='buyer' ? rawRole : undefined;
+  const listingId = params.get('listingId') || undefined;
+  const active = params.get('view') !== 'history';
+  const status = params.get('status') || undefined;
   const { user } = useAuth();
-  const [direction, setDirection] = useState<OfferDirection>('all');
-  const [page, setPage] = useState(0);
   const [data, setData] = useState<PageResponse<OfferResponse> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const loadOffers = useCallback(
-    async (dir: OfferDirection, targetPage: number, signal?: AbortSignal) => {
-      setLoading(true);
+    async (dir: OfferDirection, targetPage: number, signal?: AbortSignal, background = false) => {
+      if (!background) setLoading(true);
       setError(null);
       try {
-        const response = await fetchOffers(dir, targetPage, 12, signal);
+        const response = await fetchOffers(dir, targetPage, 12, signal, {
+          ...filters, status, actionable: active || undefined, role, listingId,
+        });
+        if (obsolete(signal)) return;
+        const last = Math.max(0, Math.ceil(response.totalElements / response.size) - 1);
+        if (targetPage > last) {
+          setPage(last,true);
+          return;
+        }
         setData(response);
       } catch (err) {
-        if (signal?.aborted) return;
+        if (obsolete(signal)) return;
         setError(extractErrorMessage(err));
       } finally {
-        if (!signal?.aborted) {
+        if (!obsolete(signal)) {
           setLoading(false);
         }
       }
     },
-    []
+    [active, role, listingId, status, filters, setPage]
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadOffers(direction, page, controller.signal);
-    return () => controller.abort();
-  }, [direction, page, loadOffers]);
+  const refreshView = useLiveRead(params.toString(), h => {
+    if (listingId && h.ids.listingId && listingId !== h.ids.listingId) return false;
+    if (negotiation(h) || (h.type === 'BUSINESS_CHANGED' && filters.counterparty)) return true;
+    return Boolean(data?.items.some(row =>
+      (h.type === 'LISTING_CHANGED' && row.listingId === h.ids.listingId) ||
+      (h.type === 'REQUIREMENT_CHANGED' && row.requirementId === h.ids.requirementId) ||
+      (h.type === 'BUSINESS_CHANGED' && [row.supplierBusinessId, row.buyerBusinessId].includes(h.ids.businessId))));
+  },
+    (signal, background) => loadOffers(direction, page, signal, background));
 
   const handleTabChange = (next: OfferDirection) => {
-    setDirection(next);
-    setPage(0);
+    apply({ direction: next });
   };
 
   return (
@@ -76,6 +95,13 @@ export function OffersPage() {
         description="Review sent and received proposals and continue active negotiations."
       />
 
+      <div
+        className="flex flex-wrap gap-2 items-center"
+      >
+        <Button variant={active ? 'primary' : 'secondary'} aria-pressed={active} onClick={() => apply({view: 'active',status:''})}>Active negotiations</Button>
+        <Button variant={!active ? 'primary' : 'secondary'} aria-pressed={!active} onClick={() => apply({view: 'history'})}>All history</Button>
+
+      </div>
       <div
         role="tablist"
         aria-label="Filter offers"
@@ -96,18 +122,20 @@ export function OffersPage() {
                   : 'border-border-subtle bg-white text-secondary hover:bg-canvas hover:text-ink'
               }`}
             >
-              {tab.label}
+              {active && tab.value!=='all' ? (tab.value==='received'?'Needs my response':'Waiting for reply') : tab.label}
             </button>
           );
         })}
       </div>
+
+      <TradeFilters offers />
 
       {error && (
         <InlineAlert
           tone="error"
           title="Could not load offers"
           action={
-            <Button variant="secondary" onClick={() => void loadOffers(direction, page)}>
+            <Button variant="secondary" onClick={() => void refreshView()}>
               Retry
             </Button>
           }
@@ -125,9 +153,9 @@ export function OffersPage() {
 
       {!loading && !error && data && data.items.length === 0 && (
         <Card className="flex flex-col items-start gap-3 py-10">
-          <h2 className="text-lg font-semibold text-ink">No offers yet</h2>
+          <h2 className="text-lg font-semibold text-ink">{active ? 'No active negotiations' : 'No offers found'}</h2>
           <p className="text-sm text-secondary">
-            Browse the marketplace to express interest in an active listing.
+            {active ? 'See All history for past or unavailable offers.' : 'Try another direction or browse the marketplace.'}
           </p>
           <Link to="/marketplace">
             <Button variant="secondary">Browse marketplace</Button>
@@ -135,7 +163,7 @@ export function OffersPage() {
         </Card>
       )}
 
-      {!loading && data && data.items.length > 0 && (
+      {!loading && !error && data && data.items.length > 0 && (
         <div className="space-y-4">
           {data.items.map((offer) => {
             const isSentByMe = user?.businessId === offer.createdByBusinessId;
@@ -154,7 +182,7 @@ export function OffersPage() {
                   </div>
                   <p className="text-sm text-secondary">
                     With <strong className="font-medium text-ink">{counterpartyName}</strong> ·{' '}
-                    {formatDateTime(offer.createdAt)}
+                    Revision created {formatDateTime(offer.createdAt)}
                   </p>
                   <p className="text-sm text-ink">
                     <span className="font-medium">
@@ -168,6 +196,8 @@ export function OffersPage() {
                       (Total {formatInr(offer.totalValue)})
                     </span>
                   </p>
+                  {offer.actionable && <p className="text-sm font-medium text-forest">{isSentByMe?'Waiting for reply':'Needs my response'}</p>}
+                  {offer.reason && <p className="text-sm text-secondary">{offer.reason}</p>}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap gap-2">
@@ -176,8 +206,8 @@ export function OffersPage() {
                       <Button variant="secondary">View deal</Button>
                     </Link>
                   )}
-                  <Link to={`/offers/${offer.id}`}>
-                    <Button>{offer.status === 'PENDING' && !isSentByMe ? 'Respond' : 'View history'}</Button>
+                  <Link state={{returnSearch:params.toString()}} to={`/offers/${offer.id}`}>
+                    <Button>{offer.canAccept || offer.canCounter ? 'Respond' : 'View history'}</Button>
                   </Link>
                 </div>
               </Card>

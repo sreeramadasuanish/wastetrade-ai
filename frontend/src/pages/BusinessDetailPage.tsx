@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead } from '../services/live';
+import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Building2, Loader2, MapPin } from 'lucide-react';
 import { Button, Card, InlineAlert, PageHeader } from '../components';
@@ -15,23 +17,25 @@ export function BusinessDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadBusiness = useCallback(async () => {
+  const loadBusiness = useCallback(async (signal?: AbortSignal, background = false) => {
     if (!id) return;
-    setLoading(true);
+    if (!background) setLoading(true);
     setError(null);
     try {
-      const data = await fetchBusiness(id);
+      const data = await fetchBusiness(id, signal);
+      if (obsolete(signal)) return;
       setBusiness(data);
+      setError(null);
     } catch (err) {
+      if (obsolete(signal)) return;
       setError(extractErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!obsolete(signal)) setLoading(false);
     }
   }, [id]);
 
-  useEffect(() => {
-    void loadBusiness();
-  }, [loadBusiness]);
+  const refreshView = useLiveRead(id, h => h.type === 'BUSINESS_CHANGED' && h.ids.businessId === id,
+    (signal, background) => loadBusiness(signal, background));
 
   const isOwnBusiness = Boolean(business && user?.businessId === business.id);
 
@@ -68,7 +72,7 @@ export function BusinessDetailPage() {
           tone="error"
           title="Could not load business profile"
           action={
-            <Button variant="secondary" onClick={() => void loadBusiness()}>
+            <Button variant="secondary" onClick={() => void refreshView()}>
               Retry
             </Button>
           }

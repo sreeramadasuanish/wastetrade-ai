@@ -11,6 +11,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import com.example.SARVAM_AI_HACK.dto.common.DateInput;
 
 public record RequirementRequest(
         @NotNull(message = "Category is required.")
@@ -56,6 +57,9 @@ public record RequirementRequest(
         BigDecimal longitude,
 
         @Size(max = 4000, message = "Description must be at most 4000 characters.")
-        String description
+        String description,
+        DateInput requiredFrom,
+        DateInput requiredBy,
+        java.time.Instant expectedUpdatedAt
 ) {
 }

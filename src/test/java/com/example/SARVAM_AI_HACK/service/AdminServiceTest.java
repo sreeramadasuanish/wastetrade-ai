@@ -59,9 +59,8 @@ class AdminServiceTest {
         listingRepository = mock(ListingRepository.class);
         requirementRepository = mock(RequirementRepository.class);
         dealRepository = mock(DealRepository.class);
-        adminService = new AdminService(
-                userRepository, businessRepository, listingRepository, requirementRepository, dealRepository
-        );
+        adminService = new AdminService(new MarketCalendar(java.time.Clock.systemUTC(), true),
+                userRepository, businessRepository, listingRepository, requirementRepository, dealRepository, new LiveUpdates(false, null));
 
         business = new Business();
         business.setId(UUID.randomUUID());

@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead, market } from '../services/live';
+import { useCallback, useState, type FormEvent } from 'react';
 import { Building2, Loader2, Package, ShieldAlert, Users } from 'lucide-react';
 import {
   Button,
@@ -67,60 +69,52 @@ export function AdminPage() {
     setStatsError(null);
     try {
       const data = await fetchAdminStats(signal);
-      setStats(data);
+      if (!obsolete(signal)) setStats(data);
     } catch (err) {
-      if (signal?.aborted) return;
+      if (obsolete(signal)) return;
       setStatsError(extractErrorMessage(err));
     }
   }, []);
 
-  const loadUsers = useCallback(async (page: number, signal?: AbortSignal) => {
-    setUsersLoading(true);
+  const loadUsers = useCallback(async (page: number, signal?: AbortSignal, background = false) => {
+    if (!background) setUsersLoading(true);
     setUsersError(null);
     try {
       const data = await fetchAdminUsers(page, 15, signal);
+      if (obsolete(signal)) return;
+      if (!data.items.length && page > 0) { setUsersPage(Math.max(0, Math.ceil(data.totalElements / data.size) - 1)); return; }
+      setPendingUser(current => current && data.items.some(u => u.id === current.user.id && u.status === current.user.status) ? current : null);
       setUsersData(data);
     } catch (err) {
-      if (signal?.aborted) return;
+      if (obsolete(signal)) return;
       setUsersError(extractErrorMessage(err));
     } finally {
-      if (!signal?.aborted) setUsersLoading(false);
+      if (!obsolete(signal)) setUsersLoading(false);
     }
   }, []);
 
-  const loadListings = useCallback(async (page: number, signal?: AbortSignal) => {
-    setListingsLoading(true);
+  const loadListings = useCallback(async (page: number, signal?: AbortSignal, background = false) => {
+    if (!background) setListingsLoading(true);
     setListingsError(null);
     try {
       const data = await fetchAdminListings(page, 15, signal);
+      if (obsolete(signal)) return;
+      if (!data.items.length && page > 0) { setListingsPage(Math.max(0, Math.ceil(data.totalElements / data.size) - 1)); return; }
+      setRemovalTarget(current => current && data.items.some(item => item.id === current.id && item.revision === current.revision) ? current : null);
       setListingsData(data);
     } catch (err) {
-      if (signal?.aborted) return;
+      if (obsolete(signal)) return;
       setListingsError(extractErrorMessage(err));
     } finally {
-      if (!signal?.aborted) setListingsLoading(false);
+      if (!obsolete(signal)) setListingsLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadStats(controller.signal);
-    return () => controller.abort();
-  }, [loadStats]);
-
-  useEffect(() => {
-    if (tab !== 'users') return;
-    const controller = new AbortController();
-    void loadUsers(usersPage, controller.signal);
-    return () => controller.abort();
-  }, [tab, usersPage, loadUsers]);
-
-  useEffect(() => {
-    if (tab !== 'listings') return;
-    const controller = new AbortController();
-    void loadListings(listingsPage, controller.signal);
-    return () => controller.abort();
-  }, [tab, listingsPage, loadListings]);
+  const refreshStats = useLiveRead(null, h => !['OFFER_CHANGED', 'BUSINESS_CHANGED'].includes(h.type), loadStats);
+  const refreshUsers = useLiveRead(usersPage, h => ['USER_CHANGED', 'BUSINESS_CHANGED'].includes(h.type),
+    (signal, background) => loadUsers(usersPage, signal, background), tab === 'users');
+  const refreshListings = useLiveRead(listingsPage, h => market(h) || h.type === 'DRAFT_CHANGED',
+    (signal, background) => loadListings(listingsPage, signal, background), tab === 'listings');
 
   const confirmUserStatusChange = async () => {
     if (!pendingUser) return;
@@ -138,7 +132,7 @@ export function AdminPage() {
         `Account ${updated.email} is now ${updated.status === 'ACTIVE' ? 'active' : 'disabled'}.`
       );
       setPendingUser(null);
-      void loadStats();
+      void refreshStats();
     } catch (err) {
       setActionError(extractErrorMessage(err));
       setPendingUser(null);
@@ -168,7 +162,7 @@ export function AdminPage() {
       setFeedback(`Listing "${updated.material}" removed from marketplace discovery.`);
       setRemovalTarget(null);
       setRemovalReason('');
-      void loadStats();
+      void refreshStats();
     } catch (err) {
       setActionError(extractErrorMessage(err));
     } finally {
@@ -190,7 +184,7 @@ export function AdminPage() {
           tone="error"
           title="Could not load platform summary"
           action={
-            <Button variant="secondary" onClick={() => void loadStats()}>
+            <Button variant="secondary" onClick={() => void refreshStats()}>
               Retry
             </Button>
           }
@@ -278,7 +272,7 @@ export function AdminPage() {
             <InlineAlert
               tone="error"
               action={
-                <Button variant="secondary" onClick={() => void loadUsers(usersPage)}>
+                <Button variant="secondary" onClick={() => void refreshUsers()}>
                   Retry
                 </Button>
               }
@@ -360,7 +354,7 @@ export function AdminPage() {
             <InlineAlert
               tone="error"
               action={
-                <Button variant="secondary" onClick={() => void loadListings(listingsPage)}>
+                <Button variant="secondary" onClick={() => void refreshListings()}>
                   Retry
                 </Button>
               }

@@ -5,8 +5,17 @@ import { InlineAlert } from './InlineAlert';
 import type { MaterialUnit } from '../types/api';
 import { formatInr } from '../utils/format';
 
+// Compare decimal strings at inventory precision without floating-point rounding.
+function thousandths(value: string) {
+  if (!/^\d{1,15}(?:\.\d{1,3})?$/.test(value.trim())) return null;
+  const [whole, fraction = ''] = value.trim().split('.');
+  return BigInt(whole + fraction.padEnd(3, '0'));
+}
+
 export interface OfferTermsFormProps {
   unit: MaterialUnit;
+  maxQuantity: string;
+  disabled?: boolean;
   initialQuantity?: string;
   initialPrice?: string;
   submitLabel: string;
@@ -19,6 +28,8 @@ export interface OfferTermsFormProps {
 
 export function OfferTermsForm({
   unit,
+  maxQuantity,
+  disabled = false,
   initialQuantity = '',
   initialPrice = '',
   submitLabel,
@@ -32,6 +43,9 @@ export function OfferTermsForm({
   const [pricePerUnit, setPricePerUnit] = useState(initialPrice);
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
 
+  const limit = thousandths(maxQuantity);
+  const amount = thousandths(quantity);
+  const exceeds = limit === null || (amount !== null && amount > limit);
   const qtyNum = Number(quantity);
   const priceNum = Number(pricePerUnit);
   const estimatedTotal =
@@ -41,12 +55,13 @@ export function OfferTermsForm({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isLoading || disabled || exceeds) return;
     const errors: Record<string, string> = {};
-    if (!quantity.trim() || Number.isNaN(qtyNum) || qtyNum <= 0) {
-      errors.quantity = 'Quantity must be greater than zero.';
+    if (amount === null || amount <= 0n) {
+      errors.quantity = 'Enter a positive quantity with up to three decimal places.';
     }
-    if (!pricePerUnit.trim() || Number.isNaN(priceNum) || priceNum <= 0) {
-      errors.pricePerUnit = 'Price per unit must be greater than zero.';
+    if (!/^\d+(?:\.\d{1,2})?$/.test(pricePerUnit.trim()) || priceNum <= 0) {
+      errors.pricePerUnit = 'Enter a positive price with up to two decimal places.';
     }
     setLocalErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -62,6 +77,8 @@ export function OfferTermsForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      <p className="text-sm text-secondary">Maximum quantity: {maxQuantity} {unit}</p>
+      {exceeds && <InlineAlert tone="warning">Reduce the quantity to the current maximum.</InlineAlert>}
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -73,6 +90,7 @@ export function OfferTermsForm({
         >
           <input
             id="offer-quantity"
+            disabled={isLoading}
             type="text"
             inputMode="decimal"
             value={quantity}
@@ -91,6 +109,7 @@ export function OfferTermsForm({
         >
           <input
             id="offer-price"
+            disabled={isLoading}
             type="text"
             inputMode="decimal"
             value={pricePerUnit}
@@ -115,7 +134,7 @@ export function OfferTermsForm({
             Cancel
           </Button>
         )}
-        <Button type="submit" isLoading={isLoading}>
+        <Button type="submit" isLoading={isLoading} disabled={disabled || exceeds}>
           {submitLabel}
         </Button>
       </div>

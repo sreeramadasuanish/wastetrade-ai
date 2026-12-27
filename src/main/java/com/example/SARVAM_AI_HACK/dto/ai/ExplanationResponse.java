@@ -6,6 +6,7 @@ public record ExplanationResponse(
         UUID requirementId,
         UUID listingId,
         int score,
-        String explanation
+        String explanation,
+        com.example.SARVAM_AI_HACK.dto.match.MatchResponse match
 ) {
 }

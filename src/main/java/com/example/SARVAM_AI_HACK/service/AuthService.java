@@ -29,6 +29,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final LiveUpdates live;
 
     @Transactional
     public UserResponse register(RegisterRequest request) {
@@ -57,6 +58,7 @@ public class AuthService {
         user.setRole(UserRole.USER);
         user.setStatus(UserStatus.ACTIVE);
         user = userRepository.save(user);
+        live.user(user);
 
         return UserResponse.from(user);
     }

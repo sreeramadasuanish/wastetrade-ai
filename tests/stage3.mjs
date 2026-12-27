@@ -1,0 +1,122 @@
+// Run with node tests/stage1.mjs --stage3. Every mutation targets the temporary cluster.
+import assert from 'node:assert/strict';
+
+export async function verifyMatching({browser,ui,password,call,listing,supply,publish,offer,accept,inventory,sql,provider,compete}){
+  const request={material:'Brass',category:'METAL',quantity:'100',unit:'KG',minimumQuality:'B',
+    minPrice:'1',maxPrice:'20',location:'Pune'};
+  const create=(changes={})=>publish('buyer','requirements',{...request,...changes});
+  const detail=id=>call('buyer','requirements/'+id);
+  const matches=(id,status=200,page=0)=>call('buyer','matches?requirementId='+id+'&size=50&page='+page,undefined,status);
+  const link=(requirementId,listingId,quantity,status=201)=>call('buyer','offers',
+    {requirementId,listingId,quantity:String(quantity),pricePerUnit:'12'},status);
+  const draft=await call('buyer','requirements',request,201);
+  const a=await supply('Brass');
+  const b=await publish('other','listings',listing('Brass','60'));
+  await matches(draft.id,409);
+  await link(draft.id,a.id,1,409);
+  const r=await create();
+  const balance=async(n,ids)=>{
+    const current=await detail(r.id);
+    assert.equal(+current.outstandingQuantity,n);
+    assert.deepEqual((await matches(r.id)).items.map(x=>x.listing.id).sort(),ids.sort());
+  };
+  await balance(100,[a.id]);
+  const unrelated=await accept((await offer('buyer',(await supply('Iron')).id,1)).id);
+  assert.equal(unrelated.status,'CONFIRMED');
+  await balance(100,[a.id]);
+  const proposal=await link(r.id,a.id,40);
+  await link(r.id,a.id,40,409);
+  await balance(100,[]);
+  assert.deepEqual((await detail(r.id)).pendingOfferIds,[proposal.id]);
+  const first=await accept(proposal.id);
+  await balance(60,[b.id]);
+  await link(r.id,a.id,1,409);
+  for(const patch of [{unit:'TONNE'},{category:'PAPER'},{material:'Steel'},{quantity:'39'}])
+    await call('buyer','requirements/'+r.id,{...request,...patch},409,'PUT');
+  const page=await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(ui+'/login');
+  await page.fill('#login-email','buyer@example.org');
+  await page.fill('#login-password',password);
+  await page.click('button[type=submit]');
+  await page.waitForURL(ui+'/');
+  const open=id=>page.goto(ui+'/matches?requirementId='+id,{waitUntil:'networkidle'});
+  await open(r.id);
+  await page.getByText('Outstanding: 60 KG').waitFor();
+  await page.getByText('Express interest',{exact:true}).waitFor();
+  const second=await call('other','offers/'+(await link(r.id,b.id,60)).id+'/accept',{},201);
+  await balance(0,[]);
+  await page.getByText('Refresh matches').click();
+  await page.getByText('Demand fully covered').waitFor();
+  await call('buyer','deals/'+second.id+'/cancel',{});
+  await balance(60,[b.id]);
+  await inventory(b.id,60,0);
+  await call('buyer','deals/'+first.id+'/complete',{});
+  await balance(60,[b.id]);
+  assert.equal(+(await detail(r.id)).completedQuantity,40);
+  console.log('PASS 100 -> 60 -> 0 -> 60 -> 60, edits, pair suppression, cancellation and browser states');
+
+  const withdrawn=await link(r.id,b.id,30);
+  await call('buyer','offers/'+withdrawn.id+'/withdraw',{});
+  await balance(60,[b.id]);
+  const rejected=await link(r.id,b.id,30);
+  await call('other','offers/'+rejected.id+'/reject',{});
+  await balance(60,[b.id]);
+  const pending=await link(r.id,b.id,30);
+  await call('buyer','requirements/'+r.id+'/close',{});
+  await matches(r.id,409);
+  await link(r.id,b.id,10,409);
+  await call('other','offers/'+pending.id+'/accept',{},409);
+  await call('other','offers/'+pending.id+'/counter',{quantity:'20',pricePerUnit:'10'},409);
+  assert.equal((await detail(r.id)).status,'CLOSED');
+  await page.getByText('Refresh matches').click();
+  await page.getByText(/This requirement is closed/).waitFor();
+  assert.ok(page.url().includes(r.id));
+  console.log('PASS withdrawal, rejection, closure, history and stale selection');
+
+  const mass=await create({unit:'TONNE',quantity:'0.100',material:'Zinc'});
+  const zinc=await supply('Zinc');
+  await accept((await link(mass.id,zinc.id,'0.001')).id);
+  assert.equal(+(await detail(mass.id)).outstandingQuantity,0.099999);
+  const bad=await publish('supplier','listings',{...listing('Zinc'),unit:'PIECE'});
+  await link(mass.id,bad.id,1,409);
+  const race=await create({material:'Tin'});
+  const tin1=await supply('Tin'), tin2=await supply('Tin');
+  const p1=await link(race.id,tin1.id,70),p2=await link(race.id,tin2.id,70);
+  await accept(p1.id);
+  await accept(p2.id,409);
+  assert.equal(+(await detail(race.id)).outstandingQuantity,30);
+  console.log('PASS exact conversions, incompatible units and outstanding cap');
+
+  const old=await create({material:'Nickel'});
+  sql("insert into requirements(id,business_id,created_by,category,material,unit,quantity,minimum_quality,min_price,max_price,location,status) select gen_random_uuid(),business_id,id,'METAL','Chrome','KG',10,'B',1,20,'Pune','ACTIVE' from users cross join generate_series(1,50) where name='buyer'");
+  sql("insert into listings(id,business_id,created_by,category,material,unit,remaining_quantity,price_per_unit,quality,description,location,status) select gen_random_uuid(),business_id,id,'METAL','Nickel','KG',100,12,'A','Match','Pune','ACTIVE' from users cross join generate_series(1,51) where name='supplier'");
+  const active=await call('buyer','requirements?status=ACTIVE&page=1&size=50');
+  assert.equal(active.items[0].id,old.id);
+  const firstPage=await matches(old.id);
+  const last=(await matches(old.id,200,1)).items[0];
+  assert.equal(firstPage.totalElements,51);
+  assert.equal(last.distanceKnown,false);
+  assert.equal(new Set([...firstPage.items,last].map(x=>x.listing.id)).size,51);
+  assert.equal((await matches(old.id,200,1)).items[0].listing.id,last.listing.id);
+  const pair={requirementId:old.id,listingId:last.listing.id};
+  const explain=await call('buyer','ai/explain',pair);
+  assert.ok(explain.explanation.includes(last.score+'/100') && !explain.explanation.includes('Fixture explanation'));
+  assert.deepEqual(explain.match,last);
+  assert.equal(explain.score,last.score);
+  await call('other','ai/explain',pair,403);
+  await call('buyer','ai/explain',{...pair,listingId:a.id},404);
+  assert.equal(provider.calls,1);
+  provider.fail=true;
+  await call('buyer','ai/explain',pair,502);
+  await open(old.id);
+  assert.ok(page.url().includes(old.id));
+  await page.getByText('Outstanding: 100 KG').waitFor();
+  await page.getByText('Express interest',{exact:true}).first().waitFor();
+  await page.getByText('Next requirements').click();
+  await page.getByText(/Page 2 of 5/).waitFor();
+  await page.selectOption('#match-requirement-select',{index:1});
+  await page.getByText('Outstanding: 10 KG').waitFor();
+  await link(old.id,last.listing.id,10);
+  console.log('PASS 51st selector, paged ties, rank-51 stub, invalid pairs and manual fallback');
+}

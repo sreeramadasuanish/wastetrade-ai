@@ -6,6 +6,8 @@ import type {
   OfferStatus,
 } from './api';
 
+export type TradeFiltersQuery = Partial<Record<'material' | 'counterparty' | 'createdFrom' | 'createdTo' | 'sort' | 'unit',string>>;
+
 export type OfferDirection = 'all' | 'sent' | 'received';
 
 export interface OfferRequest {
@@ -16,11 +18,27 @@ export interface OfferRequest {
 }
 
 export interface CounterRequest {
+  reviewToken: string | null;
   quantity: string;
   pricePerUnit: string;
 }
 
 export interface OfferResponse {
+  listingDiscoverable: boolean;
+  reviewToken: string | null;
+  availableFrom: string | null;
+  availableUntil: string | null;
+  requiredFrom: string | null;
+  requiredBy: string | null;
+  threadId: string;
+  canAccept: boolean;
+  canCounter: boolean;
+  canReject: boolean;
+  canWithdraw: boolean;
+  actionable: boolean;
+  reason: string | null;
+  availableQuantity: string;
+  maxQuantity: string;
   id: string;
   listingId: string;
   listingMaterial: string;
@@ -60,6 +78,7 @@ export interface OfferHistoryResponse {
 }
 
 export interface DealResponse {
+  listingDiscoverable: boolean;
   id: string;
   offerId: string;
   listingId: string;

@@ -15,10 +15,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface DealRepository extends JpaRepository<Deal, UUID> {
+public interface DealRepository extends JpaRepository<Deal, UUID>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<Deal> {
     boolean existsByOfferId(UUID offerId);
 
     Optional<Deal> findByOfferId(UUID offerId);
+
+    @Query("select new com.example.SARVAM_AI_HACK.repository.TradeRef(d.offer.listing.id, d.offer.requirement.id) "
+            + "from Deal d where d.id = :id")
+    Optional<TradeRef> findTradeRef(@Param("id") UUID id);
 
     @EntityGraph(attributePaths = {
             "offer",
@@ -39,12 +43,8 @@ public interface DealRepository extends JpaRepository<Deal, UUID> {
             "offer.createdBy",
             "offer.createdBy.business"
     })
-    @Query("""
-            SELECT d FROM Deal d
-            WHERE d.offer.buyerBusiness.id = :businessId
-               OR d.offer.listing.business.id = :businessId
-            """)
-    Page<Deal> findByParticipantBusinessId(@Param("businessId") UUID businessId, Pageable pageable);
+    @Override
+    Page<Deal> findAll(org.springframework.data.jpa.domain.Specification<Deal> spec, Pageable pageable);
 
     @Query("""
             SELECT COUNT(d) FROM Deal d

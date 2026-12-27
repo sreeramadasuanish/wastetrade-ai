@@ -1,9 +1,13 @@
-import type { MaterialCategory, MaterialUnit, QualityGrade } from './api';
+import type { ListingStatus, MaterialCategory, MaterialUnit, QualityGrade } from './api';
 
-export type MarketplaceSort = 'newest' | 'price_asc' | 'price_desc' | 'quantity_desc';
+export type MarketplaceSort = 'newest' | 'price_asc' | 'price_desc' | 'quantity_desc' | 'quantity_asc' | 'oldest' | 'deadline' | 'start';
 
 export interface ListingSummary {
+  eligibility: import('./trade').Eligibility;
+  availableFrom?: string | null;
+  availableUntil?: string | null;
   id: string;
+  status: ListingStatus;
   businessId: string;
   businessName: string;
   category: MaterialCategory;
@@ -14,12 +18,24 @@ export interface ListingSummary {
   quality: QualityGrade;
   location: string;
   hasImage: boolean;
+  imageVersion?: string | null;
   imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface MarketplaceQuery {
+  view?: string;
+  scope?: 'all' | 'published' | 'available';
+  status?: ListingStatus;
+  quality?: QualityGrade;
+  unit?: MaterialUnit;
+  maxQuantity?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  windowFrom?: string;
+  windowTo?: string;
+  endsWithinDays?: string;
   q?: string;
   category?: MaterialCategory | '';
   minPrice?: string;

@@ -1,8 +1,8 @@
 import { apiClient } from './api';
 import type { UserResponse, UserUpdate } from '../types/auth';
 
-export async function fetchCurrentUser(): Promise<UserResponse> {
-  const { data } = await apiClient.get<UserResponse>('/api/v1/users/me');
+export async function fetchCurrentUser(signal?: AbortSignal): Promise<UserResponse> {
+  const { data } = await apiClient.get<UserResponse>('/api/v1/users/me', { signal });
   return data;
 }
 

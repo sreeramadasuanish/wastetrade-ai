@@ -1,14 +1,18 @@
 import { apiClient } from './api';
 import type { PageResponse } from '../types/api';
 import type { DealResponse } from '../types/negotiation';
+import type { DealStatus } from '../types/api';
 
 export async function fetchDeals(
   page = 0,
   size = 12,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  status?: DealStatus,
+  role?: 'supplier' | 'buyer',
+  filters: import('../types/negotiation').TradeFiltersQuery = {}
 ): Promise<PageResponse<DealResponse>> {
   const { data } = await apiClient.get<PageResponse<DealResponse>>('/api/v1/deals', {
-    params: { page, size },
+    params: { page, size, status, role, ...filters },
     signal,
   });
   return data;

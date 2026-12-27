@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead } from '../services/live';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button, Card, FormField, InlineAlert, PageHeader, fieldInputClass } from '../components';
 import { useAuth } from '../context/AuthContext';
@@ -35,41 +37,43 @@ export function ProfilePage() {
   const [businessFieldErrors, setBusinessFieldErrors] = useState<Record<string, string>>({});
   const [businessSuccess, setBusinessSuccess] = useState<string | null>(null);
 
+  const [originalName, setOriginalName] = useState<string | null>(null);
+  const editingName = originalName !== null;
+  const nameChanged = editingName && originalName !== user?.name;
+  const [editingBusiness, setEditingBusiness] = useState(false);
+  const [review, setReview] = useState(false);
   useEffect(() => {
-    if (user) {
-      setUserName(user.name);
-    }
-  }, [user]);
+    if (!editingName && user) setUserName(user.name);
+  }, [user, editingName]);
 
-  const loadBusiness = useCallback(async () => {
-    if (!user?.businessId) return;
-    setBusinessLoading(true);
-    setBusinessLoadError(null);
-    try {
-      const data = await fetchBusiness(user.businessId);
-      setBusiness(data);
-      setBusinessForm({
-        name: data.name,
-        address: data.address,
-        city: data.city,
-        state: data.state,
-        postalCode: data.postalCode,
-        latitude: data.latitude ?? '',
-        longitude: data.longitude ?? '',
-      });
-    } catch (err) {
-      setBusinessLoadError(extractErrorMessage(err));
-    } finally {
-      setBusinessLoading(false);
-    }
-  }, [user?.businessId]);
-
-  useEffect(() => {
-    void loadBusiness();
-  }, [loadBusiness]);
+  const refreshBusiness = useLiveRead(user?.businessId,
+    h => h.type === 'BUSINESS_CHANGED' && h.ids.businessId === user?.businessId,
+    async (signal, background) => {
+      if (!user?.businessId) return;
+      if (!background) setBusinessLoading(true);
+      try {
+        const data = await fetchBusiness(user.businessId, signal);
+        if (obsolete(signal)) return;
+        setBusinessLoadError(null);
+        if (editingBusiness && business) {
+          if (JSON.stringify(data) !== JSON.stringify(business)) setReview(true);
+        } else {
+          setBusinessForm({
+            name: data.name, address: data.address, city: data.city, state: data.state,
+            postalCode: data.postalCode, latitude: data.latitude ?? '', longitude: data.longitude ?? '',
+          });
+        }
+        setBusiness(data);
+      } catch (err) {
+        if (!obsolete(signal)) setBusinessLoadError(extractErrorMessage(err));
+      } finally {
+        if (!obsolete(signal)) setBusinessLoading(false);
+      }
+    }, Boolean(user?.businessId));
 
   const handleSaveUser = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (nameChanged) return;
     setUserSuccess(null);
     setUserError(null);
     setUserFieldErrors({});
@@ -81,6 +85,7 @@ export function ProfilePage() {
     setUserSaving(true);
     try {
       const updated = await updateCurrentUser({ name: userName.trim() });
+      setOriginalName(null);
       setUser(updated);
       setUserSuccess('Your profile has been updated.');
     } catch (err) {
@@ -94,6 +99,7 @@ export function ProfilePage() {
   const handleSaveBusiness = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!user?.businessId) return;
+    if (review) return;
     setBusinessSuccess(null);
     setBusinessError(null);
     setBusinessFieldErrors({});
@@ -129,6 +135,8 @@ export function ProfilePage() {
         latitude: businessForm.latitude.trim() || null,
         longitude: businessForm.longitude.trim() || null,
       });
+      setEditingBusiness(false);
+      setReview(false);
       setBusiness(updated);
       setUser({ ...user, businessName: updated.name });
       setBusinessSuccess('Business details have been updated.');
@@ -154,6 +162,11 @@ export function ProfilePage() {
 
         <div className="mt-4 space-y-4">
           {userSuccess && <InlineAlert tone="success">{userSuccess}</InlineAlert>}
+          {nameChanged && <InlineAlert tone="warning">
+            Your profile name changed to {user?.name}. Your entry is preserved.
+            <Button variant="secondary" onClick={() => setOriginalName(user?.name ?? null)}>Review my name</Button>
+            <Button variant="secondary" onClick={() => setOriginalName(null)}>Use saved name</Button>
+          </InlineAlert>}
           {userError && <InlineAlert tone="error">{userError}</InlineAlert>}
 
           <form onSubmit={handleSaveUser} noValidate className="space-y-4">
@@ -163,7 +176,7 @@ export function ProfilePage() {
                   id="profile-name"
                   type="text"
                   value={userName}
-                  onChange={(e) => setUserName(e.target.value)}
+                  onChange={(e) => { setOriginalName(previous => previous ?? user?.name ?? null); setUserName(e.target.value); }}
                   aria-invalid={Boolean(userFieldErrors.name)}
                   className={fieldInputClass}
                 />
@@ -209,7 +222,7 @@ export function ProfilePage() {
               tone="error"
               title="Could not load business profile"
               action={
-                <Button variant="secondary" onClick={() => void loadBusiness()}>
+                <Button variant="secondary" onClick={() => void refreshBusiness()}>
                   Retry
                 </Button>
               }
@@ -223,7 +236,11 @@ export function ProfilePage() {
               {businessSuccess && <InlineAlert tone="success">{businessSuccess}</InlineAlert>}
               {businessError && <InlineAlert tone="error">{businessError}</InlineAlert>}
 
-              <form onSubmit={handleSaveBusiness} noValidate className="space-y-4">
+              {review && <InlineAlert tone="warning">
+              Business details changed. Your entries are preserved. Current business is {business?.name} in {business?.city}.
+              <Button variant="secondary" onClick={() => setReview(false)}>Review my entries</Button>
+            </InlineAlert>}
+            <form onChange={() => setEditingBusiness(true)} onSubmit={handleSaveBusiness} noValidate className="space-y-4">
                 <FormField
                   id="biz-name"
                   label="Business name"

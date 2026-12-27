@@ -11,10 +11,12 @@ export interface UnitQuantity {
 export interface SupplierDashboardSummary {
   totalListings: number;
   activeListings: number;
+  ownerActiveListings: number;
   availableQuantityByUnit: UnitQuantity[];
   receivedPendingOffers: number;
   confirmedDeals: number;
   completedDeals: number;
+  cancelledDeals: number;
   recentListings: ListingSummary[];
   recentPendingOffers: OfferResponse[];
   recentActiveDeals: DealResponse[];
@@ -26,6 +28,7 @@ export interface BuyerDashboardSummary {
   receivedPendingOffers: number;
   confirmedDeals: number;
   completedDeals: number;
+  cancelledDeals: number;
   recentRequirements: RequirementResponse[];
   recentPendingOffers: OfferResponse[];
   recentActiveDeals: DealResponse[];

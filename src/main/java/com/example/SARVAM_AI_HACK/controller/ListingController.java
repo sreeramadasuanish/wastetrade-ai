@@ -41,17 +41,19 @@ public class ListingController {
     public ResponseEntity<PageResponse<ListingResponse>> getMyListings(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "12") int size
+            @RequestParam(defaultValue = "12") int size,
+            @RequestParam java.util.Map<String,String> filters
     ) {
-        return ResponseEntity.ok(listingService.getMyListings(principal, page, size));
+        return ResponseEntity.ok(listingService.getMyListings(principal, page, size, filters));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<ListingResponse> getListing(
             @PathVariable UUID id,
-            @AuthenticationPrincipal AuthenticatedUser principal
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestParam(required = false) UUID requirementId
     ) {
-        return ResponseEntity.ok(listingService.getListing(id, principal));
+        return ResponseEntity.ok(listingService.getListing(id, principal, requirementId));
     }
 
     @PutMapping("/{id}")
@@ -61,6 +63,16 @@ public class ListingController {
             @Valid @RequestBody ListingRequest request
     ) {
         return ResponseEntity.ok(listingService.updateListing(id, principal, request));
+    }
+
+    @PostMapping("/{id}/pause")
+    public ListingResponse pause(@PathVariable UUID id, @AuthenticationPrincipal AuthenticatedUser principal) {
+        return listingService.setPaused(id, principal, true);
+    }
+
+    @PostMapping("/{id}/resume")
+    public ListingResponse resume(@PathVariable UUID id, @AuthenticationPrincipal AuthenticatedUser principal) {
+        return listingService.setPaused(id, principal, false);
     }
 
     @PostMapping("/{id}/publish")

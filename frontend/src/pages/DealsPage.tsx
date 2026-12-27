@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead, trade } from '../services/live';
+import { useCallback, useState } from 'react';
+import { TradeFilters, useTradeQuery } from '../components/TradeFilters';
 import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import {
@@ -24,33 +27,39 @@ const statusTone: Record<DealStatus, BadgeTone> = {
 };
 
 export function DealsPage() {
+  const {params, page, setPage, filters, apply} = useTradeQuery();
+  const rawStatus = params.get('status') ?? 'CONFIRMED';
+  const status = rawStatus === 'CONFIRMED' || rawStatus === 'COMPLETED' || rawStatus === 'CANCELLED' ? rawStatus : undefined;
+  const rawRole = params.get('role');
+  const role = rawRole === 'supplier' || rawRole === 'buyer' ? rawRole : undefined;
   const { user } = useAuth();
-  const [page, setPage] = useState(0);
   const [data, setData] = useState<PageResponse<DealResponse> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadDeals = useCallback(async (targetPage: number, signal?: AbortSignal) => {
-    setLoading(true);
+  const loadDeals = useCallback(async (targetPage: number, signal?: AbortSignal, background = false) => {
+    if (!background) setLoading(true);
     setError(null);
     try {
-      const response = await fetchDeals(targetPage, 12, signal);
+      const response = await fetchDeals(targetPage, 12, signal, status, role, filters);
+      if (obsolete(signal)) return;
+      const last = Math.max(0, Math.ceil(response.totalElements / response.size) - 1);
+      if (targetPage > last) { setPage(last,true); return; }
       setData(response);
     } catch (err) {
-      if (signal?.aborted) return;
+      if (obsolete(signal)) return;
       setError(extractErrorMessage(err));
     } finally {
-      if (!signal?.aborted) {
+      if (!obsolete(signal)) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [role, status, filters, setPage]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadDeals(page, controller.signal);
-    return () => controller.abort();
-  }, [page, loadDeals]);
+  const refreshView = useLiveRead(params.toString(), h => trade(h) || (h.type==='BUSINESS_CHANGED' && !!filters.counterparty) || Boolean(data?.items.some(deal =>
+    (h.type === 'LISTING_CHANGED' && deal.listingId === h.ids.listingId) ||
+    (h.type === 'BUSINESS_CHANGED' && [deal.supplierBusinessId, deal.buyerBusinessId].includes(h.ids.businessId)))),
+    (signal, background) => loadDeals(page, signal, background));
 
   return (
     <div className="space-y-6">
@@ -59,12 +68,25 @@ export function DealsPage() {
         description="Track confirmed, completed, and cancelled agreements."
       />
 
+      <div className="flex flex-wrap gap-2" aria-label="Filter deals">
+        {([
+          [undefined, 'All history'], ['CONFIRMED', 'Confirmed'], ['COMPLETED', 'Completed'], ['CANCELLED', 'Cancelled'],
+        ] as const).map(([value, label]) => (
+          <Button key={label} variant={status === value ? 'primary' : 'secondary'}
+            aria-pressed={status === value} onClick={() => {
+              apply({status:value || 'ALL'});
+            }}>{label}</Button>
+        ))}
+      </div>
+
+      <TradeFilters />
+
       {error && (
         <InlineAlert
           tone="error"
           title="Could not load deals"
           action={
-            <Button variant="secondary" onClick={() => void loadDeals(page)}>
+            <Button variant="secondary" onClick={() => void refreshView()}>
               Retry
             </Button>
           }
@@ -82,9 +104,9 @@ export function DealsPage() {
 
       {!loading && !error && data && data.items.length === 0 && (
         <Card className="flex flex-col items-start gap-3 py-10">
-          <h2 className="text-lg font-semibold text-ink">No deals yet</h2>
+          <h2 className="text-lg font-semibold text-ink">No deals in this view</h2>
           <p className="text-sm text-secondary">
-            Accepted offers automatically become confirmed deals here.
+            Try another status or clear your filters.
           </p>
           <Link to="/offers">
             <Button variant="secondary">View offers</Button>
@@ -92,7 +114,7 @@ export function DealsPage() {
         </Card>
       )}
 
-      {!loading && data && data.items.length > 0 && (
+      {!loading && !error && data && data.items.length > 0 && (
         <div className="space-y-4">
           {data.items.map((deal) => {
             const roleLabel =
@@ -116,6 +138,7 @@ export function DealsPage() {
                   <p className="text-sm text-secondary">
                     With <strong className="font-medium text-ink">{counterpartyName}</strong> ·
                     Confirmed {formatDateTime(deal.createdAt)}
+                    {deal.status !== 'CONFIRMED' && <span className="block">{deal.status==='CANCELLED'?'Cancelled':'Completed'} {formatDateTime(deal.updatedAt)}</span>}
                   </p>
                   <p className="text-sm text-ink">
                     <span className="font-medium">
@@ -131,7 +154,7 @@ export function DealsPage() {
                   </p>
                 </div>
 
-                <Link to={`/deals/${deal.id}`} className="shrink-0">
+                <Link state={{returnSearch:params.toString()}} to={`/deals/${deal.id}`} className="shrink-0">
                   <Button variant={deal.status === 'CONFIRMED' ? 'primary' : 'secondary'}>
                     View deal
                   </Button>

@@ -18,15 +18,18 @@ import com.example.SARVAM_AI_HACK.repository.OfferRepository;
 import com.example.SARVAM_AI_HACK.repository.UserRepository;
 import com.example.SARVAM_AI_HACK.security.AuthenticatedUser;
 import com.example.SARVAM_AI_HACK.validation.CoordinateValidator;
+import com.example.SARVAM_AI_HACK.repository.RequirementRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.example.SARVAM_AI_HACK.dto.common.Eligibility;
 import java.math.BigDecimal;
 import java.util.UUID;
 
@@ -42,6 +45,10 @@ public class ListingService {
     private final OfferRepository offerRepository;
     private final DealRepository dealRepository;
     private final ImageService imageService;
+    private final RequirementRepository requirementRepository;
+    private final LiveUpdates live;
+    private final ImageCleanupService imageCleanupService;
+    private final MarketCalendar calendar;
 
     @Transactional
     public ListingResponse createDraft(AuthenticatedUser principal, ListingRequest request) {
@@ -53,6 +60,9 @@ public class ListingService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found."));
 
         WasteListing listing = new WasteListing();
+        var dates = BusinessDates.create(calendar.clock(), request.availableFrom(), request.availableUntil());
+        listing.setAvailableFrom(dates.start());
+        listing.setAvailableUntil(dates.end());
         listing.setBusiness(business);
         listing.setCreatedBy(user);
         listing.setCategory(request.category());
@@ -68,28 +78,45 @@ public class ListingService {
         listing.setStatus(ListingStatus.DRAFT);
 
         listing = listingRepository.save(listing);
-        return ListingResponse.from(listing, BigDecimal.ZERO);
+        listingRepository.flush();
+        live.listing(listing, listing.getStatus() == ListingStatus.DRAFT);
+        return ListingResponse.from(calendar.day(), listing, BigDecimal.ZERO);
     }
 
-    @Transactional(readOnly = true)
-    public PageResponse<ListingResponse> getMyListings(AuthenticatedUser principal, int page, int size) {
-        Pageable pageable = PageRequest.of(
-                Math.max(0, page),
-                clampSize(size),
-                Sort.by(Sort.Direction.DESC, "createdAt")
-        );
-        Page<WasteListing> result = listingRepository.findByBusinessId(principal.businessId(), pageable);
-        return PageResponse.from(result, this::toResponse);
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<ListingResponse> getMyListings(AuthenticatedUser principal, int page, int size, java.util.Map<String,String> filters) {
+        var filter = new InventoryQuery(filters, InventoryQuery.Kind.LISTING, calendar);
+        Pageable pageable = PageRequest.of(Math.max(0,page), clampSize(size), filter.order());
+        var result = listingRepository.findAll(filter.filter(principal.businessId()), pageable);
+        var reserved = ListingAvailability.reservations(dealRepository, result.getContent());
+        return PageResponse.from(result, row ->
+                ListingResponse.from(calendar.day(), row, reserved.getOrDefault(row.getId(), BigDecimal.ZERO)));
     }
 
-    @Transactional(readOnly = true)
-    public ListingResponse getListing(UUID listingId, AuthenticatedUser principal) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ListingResponse getListing(UUID listingId, AuthenticatedUser principal, UUID requirementId) {
         WasteListing listing = findByIdOrThrow(listingId);
         boolean isOwner = listing.getBusiness().getId().equals(principal.businessId());
-        if (!isOwner && listing.getStatus() != ListingStatus.ACTIVE) {
+        var reserved = dealRepository.sumConfirmedQuantityByListingId(listingId);
+        if (!isOwner && !Eligibility.supply(listing, listing.availableQuantity(reserved), calendar.day()).eligible()) {
             throw new ForbiddenException("This listing is not publicly available.");
         }
-        return toResponse(listing);
+        var available = listing.availableQuantity(reserved);
+        OfferLimit limit;
+        if (isOwner) {
+            limit = OfferLimit.blocked("Your business owns this listing.");
+        } else if (requirementId != null) {
+            var requirement = requirementRepository.findById(requirementId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Requirement not found."));
+            if (!requirement.getBusiness().getId().equals(principal.businessId())) {
+                throw new ForbiddenException("Only your own requirements can be linked.");
+            }
+            limit = OfferLimit.calculate(calendar.day(), listing, available, requirement,
+                    RequirementDemand.load(requirementRepository, requirement), null);
+        } else {
+            limit = OfferLimit.calculate(calendar.day(), listing, available, null, null, null);
+        }
+        return ListingResponse.from(calendar.day(), listing, reserved, limit.maximum(), limit.reason());
     }
 
     @Transactional
@@ -105,6 +132,12 @@ public class ListingService {
 
         CoordinateValidator.validatePair(request.latitude(), request.longitude());
 
+        if (request.revision() == null || request.revision() != listing.getRevision()) {
+            throw new ConflictException("Listing revision missing or out of date. Review current stock before saving.");
+        }
+        var dates = new BusinessDates(listing.getAvailableFrom(), listing.getAvailableUntil()).edit(request.availableFrom(), request.availableUntil());
+        listing.setAvailableFrom(dates.start());
+        listing.setAvailableUntil(dates.end());
         String trimmedMaterial = request.material().trim();
         boolean offersExist = offerRepository.existsByListingId(listing.getId());
         if (offersExist && (!listing.getMaterial().equalsIgnoreCase(trimmedMaterial)
@@ -118,15 +151,7 @@ public class ListingService {
         }
 
         if (request.status() != null && request.status() != listing.getStatus()) {
-            boolean allowedPauseResume =
-                    (listing.getStatus() == ListingStatus.ACTIVE && request.status() == ListingStatus.PAUSED)
-                            || (listing.getStatus() == ListingStatus.PAUSED && request.status() == ListingStatus.ACTIVE);
-            if (!allowedPauseResume) {
-                throw new ConflictException(
-                        "Invalid listing status transition from " + listing.getStatus() + " to " + request.status() + "."
-                );
-            }
-            listing.setStatus(request.status());
+            throw new ConflictException("Use the dedicated pause or resume action to change status.");
         }
 
         listing.setCategory(request.category());
@@ -141,7 +166,22 @@ public class ListingService {
         listing.setLongitude(request.longitude());
 
         listing = listingRepository.save(listing);
-        return ListingResponse.from(listing, reserved);
+        listingRepository.flush();
+        live.listing(listing, listing.getStatus() == ListingStatus.DRAFT);
+        return ListingResponse.from(calendar.day(), listing, reserved);
+    }
+
+    @Transactional
+    public ListingResponse setPaused(UUID listingId, AuthenticatedUser principal, boolean paused) {
+        WasteListing listing = findOwnedListingForUpdate(listingId, principal);
+        ListingStatus expected = paused ? ListingStatus.ACTIVE : ListingStatus.PAUSED;
+        if (listing.getStatus() != expected) {
+            throw new ConflictException("Listing status changed. Refresh and review the listing.");
+        }
+        listing.setStatus(paused ? ListingStatus.PAUSED : ListingStatus.ACTIVE);
+        listingRepository.flush();
+        live.listing(listing, listing.getStatus() == ListingStatus.DRAFT);
+        return toResponse(listing);
     }
 
     @Transactional
@@ -150,8 +190,14 @@ public class ListingService {
         if (listing.getStatus() != ListingStatus.DRAFT) {
             throw new ConflictException("Only draft listings can be published.");
         }
+        if (listing.getRemainingQuantity().signum() <= 0) {
+            throw new ConflictException("Add a positive quantity before publishing.");
+        }
+        new BusinessDates(listing.getAvailableFrom(), listing.getAvailableUntil()).checkPublish(calendar.clock());
         listing.setStatus(ListingStatus.ACTIVE);
         listing = listingRepository.save(listing);
+        listingRepository.flush();
+        live.listing(listing, listing.getStatus() == ListingStatus.DRAFT);
         return toResponse(listing);
     }
 
@@ -161,8 +207,11 @@ public class ListingService {
         if (listing.getStatus() == ListingStatus.CLOSED || listing.getStatus() == ListingStatus.REMOVED) {
             throw new ConflictException("This listing is already closed or removed.");
         }
+        boolean draft = listing.getStatus() == ListingStatus.DRAFT;
         listing.setStatus(ListingStatus.CLOSED);
         listing = listingRepository.save(listing);
+        listingRepository.flush();
+        live.listing(listing, draft);
         return toResponse(listing);
     }
 
@@ -177,21 +226,31 @@ public class ListingService {
         }
         String oldImageKey = listing.getImageKey();
         listingRepository.delete(listing);
-        imageService.deleteQuietly(oldImageKey);
+        live.listing(listing, true);
+        afterCompletion(() -> imageCleanupService.deleteWhenUnreferenced(oldImageKey), () -> {}, () -> {});
     }
 
     @Transactional
     public ImageResponse uploadImage(UUID listingId, AuthenticatedUser principal, MultipartFile file) {
-        WasteListing listing = findOwnedListing(listingId, principal);
+        WasteListing listing = findOwnedListingForUpdate(listingId, principal);
         if (listing.getStatus() == ListingStatus.CLOSED || listing.getStatus() == ListingStatus.REMOVED) {
             throw new ConflictException("Images cannot be changed on closed or removed listings.");
         }
 
         String previousKey = listing.getImageKey();
         ImageService.StoredImage stored = imageService.storeListingImage(file);
+        afterCompletion(
+                () -> {
+                    imageService.finishUpload(stored.imageKey());
+                    imageCleanupService.deleteWhenUnreferenced(previousKey);
+                },
+                () -> imageCleanupService.deleteWhenUnreferenced(stored.imageKey()),
+                () -> imageService.finishUpload(stored.imageKey())
+        );
         listing.setImageKey(stored.imageKey());
         listingRepository.save(listing);
-        imageService.deleteQuietly(previousKey);
+        listingRepository.flush();
+        live.listing(listing, listing.getStatus() == ListingStatus.DRAFT);
 
         return new ImageResponse(
                 listing.getId(),
@@ -201,11 +260,27 @@ public class ListingService {
         );
     }
 
-    @Transactional(readOnly = true)
+    private void afterCompletion(Runnable committed, Runnable rolledBack, Runnable unknown) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("Image cleanup requires an active database transaction.");
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_COMMITTED) committed.run();
+                else if (status == STATUS_ROLLED_BACK) rolledBack.run();
+                else unknown.run(); // Keep candidates until orphan reconciliation resolves references.
+            }
+        });
+    }
+
+    @Transactional
     public ImageService.LoadedImage loadListingImage(UUID listingId, AuthenticatedUser principal) {
-        WasteListing listing = findByIdOrThrow(listingId);
+        WasteListing listing = listingRepository.findByIdForImageRead(listingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Listing not found."));
         boolean isOwner = listing.getBusiness().getId().equals(principal.businessId());
-        if (!isOwner && listing.getStatus() != ListingStatus.ACTIVE) {
+        if (!isOwner && !Eligibility.supply(listing, listing.availableQuantity(
+                dealRepository.sumConfirmedQuantityByListingId(listingId)), calendar.day()).eligible()) {
             throw new ForbiddenException("This listing image is not available.");
         }
         return imageService.loadImage(listing.getImageKey());
@@ -213,20 +288,12 @@ public class ListingService {
 
     private ListingResponse toResponse(WasteListing listing) {
         BigDecimal reserved = dealRepository.sumConfirmedQuantityByListingId(listing.getId());
-        return ListingResponse.from(listing, reserved);
+        return ListingResponse.from(calendar.day(), listing, reserved);
     }
 
     private WasteListing findByIdOrThrow(UUID id) {
         return listingRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Listing not found."));
-    }
-
-    private WasteListing findOwnedListing(UUID id, AuthenticatedUser principal) {
-        WasteListing listing = findByIdOrThrow(id);
-        if (!listing.getBusiness().getId().equals(principal.businessId())) {
-            throw new ForbiddenException("You do not have permission to manage this listing.");
-        }
-        return listing;
     }
 
     private WasteListing findOwnedListingForUpdate(UUID id, AuthenticatedUser principal) {

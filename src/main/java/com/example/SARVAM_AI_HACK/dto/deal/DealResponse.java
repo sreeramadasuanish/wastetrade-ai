@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record DealResponse(
+        boolean listingDiscoverable,
         UUID id,
         UUID offerId,
         UUID listingId,
@@ -35,7 +36,7 @@ public record DealResponse(
         Instant createdAt,
         Instant updatedAt
 ) {
-    public static DealResponse from(Deal deal, BigDecimal reservedQuantity) {
+    public static DealResponse from(java.time.LocalDate day, Deal deal, BigDecimal reservedQuantity) {
         Offer offer = deal.getOffer();
         WasteListing listing = offer.getListing();
 
@@ -46,11 +47,11 @@ public record DealResponse(
         BigDecimal remaining = listing.getRemainingQuantity().setScale(3, RoundingMode.HALF_UP);
         BigDecimal reserved = (reservedQuantity == null ? BigDecimal.ZERO : reservedQuantity)
                 .setScale(3, RoundingMode.HALF_UP);
-        BigDecimal available = remaining.subtract(reserved)
-                .max(BigDecimal.ZERO)
+        BigDecimal available = listing.availableQuantity(reserved)
                 .setScale(3, RoundingMode.HALF_UP);
 
         return new DealResponse(
+                com.example.SARVAM_AI_HACK.dto.common.Eligibility.supply(offer.getListing(), available, day).eligible(),
                 deal.getId(),
                 offer.getId(),
                 listing.getId(),

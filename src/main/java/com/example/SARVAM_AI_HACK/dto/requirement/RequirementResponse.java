@@ -6,12 +6,15 @@ import com.example.SARVAM_AI_HACK.entity.MaterialUnit;
 import com.example.SARVAM_AI_HACK.entity.QualityGrade;
 import com.example.SARVAM_AI_HACK.entity.RequirementStatus;
 
+import com.example.SARVAM_AI_HACK.dto.common.Eligibility;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.List;
 
 public record RequirementResponse(
+        Eligibility eligibility,
         UUID id,
         UUID businessId,
         String businessName,
@@ -28,11 +31,22 @@ public record RequirementResponse(
         String longitude,
         String description,
         RequirementStatus status,
+        java.time.LocalDate requiredFrom,
+        java.time.LocalDate requiredBy,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        String outstandingQuantity,
+        String confirmedQuantity,
+        String completedQuantity,
+        boolean reviewRequired,
+        boolean termsLocked,
+        List<UUID> pendingOfferIds
 ) {
-    public static RequirementResponse from(BuyerRequirement r) {
+    public static RequirementResponse from(java.time.LocalDate today, BuyerRequirement r, BigDecimal outstanding,
+                                           BigDecimal confirmed, BigDecimal completed, boolean review,
+                                           boolean locked, List<UUID> pending) {
         return new RequirementResponse(
+                Eligibility.demand(r, outstanding, review, today),
                 r.getId(),
                 r.getBusiness().getId(),
                 r.getBusiness().getName(),
@@ -49,8 +63,12 @@ public record RequirementResponse(
                 toPlainOrNull(r.getLongitude()),
                 r.getDescription(),
                 r.getStatus(),
+                r.getRequiredFrom(),
+                r.getRequiredBy(),
                 r.getCreatedAt(),
-                r.getUpdatedAt()
+                r.getUpdatedAt(),
+                outstanding.toPlainString(), confirmed.toPlainString(), completed.toPlainString(),
+                review, locked, pending
         );
     }
 

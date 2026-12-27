@@ -19,6 +19,7 @@ import java.util.UUID;
 public class BusinessService {
 
     private final BusinessRepository businessRepository;
+    private final LiveUpdates live;
 
     @Transactional(readOnly = true)
     public BusinessResponse getBusiness(UUID businessId) {
@@ -50,6 +51,7 @@ public class BusinessService {
         business.setLatitude(update.latitude());
         business.setLongitude(update.longitude());
         business = businessRepository.save(business);
+        live.business(business);
 
         return BusinessResponse.from(business);
     }

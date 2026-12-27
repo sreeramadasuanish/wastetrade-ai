@@ -1,3 +1,4 @@
+import { calendarEnabled } from '../services/calendarActivity';
 import {
   createContext,
   useCallback,
@@ -8,10 +9,13 @@ import {
 } from 'react';
 import {
   clearStoredToken,
+  onProfileRevisionChanged,
   getStoredToken,
   setStoredToken,
   setUnauthorizedHandler,
 } from '../services/api';
+import { obsolete, readQueue } from '../services/readQueue';
+import { startLive, observe, evaluating } from '../services/live';
 import { loginAccount, logoutAccount } from '../services/authService';
 import { fetchCurrentUser } from '../services/userService';
 import type { LoginRequest, UserResponse } from '../types/auth';
@@ -43,29 +47,70 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clearSession]);
 
   const refreshUser = useCallback(async (): Promise<UserResponse | null> => {
-    if (!getStoredToken()) {
+    const token = getStoredToken();
+    if (!token) {
       setUser(null);
       setIsLoading(false);
       return null;
     }
     try {
       const current = await fetchCurrentUser();
+      if (token !== getStoredToken()) return null;
       setUser(current);
       return current;
     } catch {
-      clearSession();
+      if (token === getStoredToken()) clearSession();
       return null;
     } finally {
-      setIsLoading(false);
+      if (!getStoredToken() || token === getStoredToken()) setIsLoading(false);
     }
   }, [clearSession]);
 
   useEffect(() => {
-    if (getStoredToken()) {
-      void refreshUser();
-    } else {
-      setIsLoading(false);
+    const initial = window.setTimeout(() => void refreshUser(), 0);
+    return () => window.clearTimeout(initial);
+  }, [refreshUser]);
+
+  const [readyFor, setReadyFor] = useState<string>();
+  const [stale, setStale] = useState(false);
+  const userId = user?.id;
+  const businessId = user?.businessId;
+  useEffect(() => {
+    if (!evaluating || !user) { setReadyFor(undefined); return; }
+    setStale(false);
+    const stop = startLive(user, clearSession, setStale, () => setReadyFor(user.id));
+    const session = readQueue(async signal => {
+      const token = getStoredToken();
+      if (!token) return;
+      try {
+        const current = await fetchCurrentUser(signal);
+        if (!obsolete(signal) && token === getStoredToken()) {
+          setUser(previous => JSON.stringify(previous) === JSON.stringify(current) ? previous : current);
+        }
+      } catch {
+        if (!obsolete(signal) && token === getStoredToken()) setStale(true);
+      }
+    });
+    onProfileRevisionChanged(session.invalidate);
+    const off = observe((h, scheduled) => {
+      // Multi-query views receive profile revisions on their regular REST reads.
+      if (scheduled && (calendarEnabled || ['/admin', '/matches'].includes(location.pathname))) return;
+      if (!h || h.ids.userId === userId || (h.type === 'BUSINESS_CHANGED' && h.ids.businessId === businessId)) {
+        session.invalidate();
+      }
+    });
+    return () => { onProfileRevisionChanged(); stop?.(); off(); session.dispose(); };
+  }, [userId, businessId, clearSession]);
+
+  useEffect(() => {
+    function changed(event: StorageEvent) {
+      if (event.key === 'wastetrade_access_token' || event.key === null) {
+        setUser(null);
+        void refreshUser();
+      }
     }
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
   }, [refreshUser]);
 
   const login = useCallback(async (credentials: LoginRequest): Promise<UserResponse> => {
@@ -99,7 +144,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser,
       }}
     >
-      {children}
+      {user && stale && <div role="status" className="fixed bottom-4 left-4 z-50 rounded bg-ink px-3 py-2 text-sm text-white">
+        Reconnecting. Displayed data may be out of date.
+      </div>}
+      {evaluating && user && user.id !== readyFor ? <p role="status">Connecting…</p> : children}
     </AuthContext.Provider>
   );
 }

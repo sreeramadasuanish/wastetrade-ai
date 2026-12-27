@@ -7,13 +7,11 @@ import com.example.SARVAM_AI_HACK.dto.ai.MatchExplanationRequest;
 import com.example.SARVAM_AI_HACK.dto.ai.TranscriptResponse;
 import com.example.SARVAM_AI_HACK.dto.ai.TranslateRequest;
 import com.example.SARVAM_AI_HACK.dto.ai.TranslateResponse;
-import com.example.SARVAM_AI_HACK.dto.common.PageResponse;
 import com.example.SARVAM_AI_HACK.dto.match.MatchResponse;
 import com.example.SARVAM_AI_HACK.entity.MaterialCategory;
 import com.example.SARVAM_AI_HACK.entity.MaterialUnit;
 import com.example.SARVAM_AI_HACK.entity.QualityGrade;
 import com.example.SARVAM_AI_HACK.exception.BadRequestException;
-import com.example.SARVAM_AI_HACK.exception.ResourceNotFoundException;
 import com.example.SARVAM_AI_HACK.security.AuthenticatedUser;
 import com.example.SARVAM_AI_HACK.service.MatchingService;
 import lombok.RequiredArgsConstructor;
@@ -130,43 +128,22 @@ public class AiService {
 
     public ExplanationResponse explainMatch(MatchExplanationRequest request, AuthenticatedUser principal) {
         // Compute deterministic match server-side and enforce requirement ownership
-        PageResponse<MatchResponse> matches = matchingService.findMatches(
-                request.requirementId(),
-                principal,
-                0,
-                MatchingService.MAX_PAGE_SIZE
-        );
+        MatchResponse match = matchingService.findPair(request.requirementId(), request.listingId(), principal);
 
-        MatchResponse match = matches.items().stream()
-                .filter(m -> m.listing().id().equals(request.listingId()))
-                .findFirst()
-                .orElseThrow(() -> new ResourceNotFoundException("Eligible match not found for this requirement and listing."));
-
-        StringBuilder factorText = new StringBuilder();
-        factorText.append("Material: ").append(match.listing().material()).append('\n');
-        factorText.append("Category: ").append(match.listing().category()).append('\n');
-        factorText.append("Supplier: ").append(match.listing().businessName()).append('\n');
-        factorText.append("Available quantity: ").append(match.listing().availableQuantity())
-                .append(' ').append(match.listing().unit()).append('\n');
-        factorText.append("Price per unit: INR ").append(match.listing().pricePerUnit()).append('\n');
-        factorText.append("Quality grade: ").append(match.listing().quality()).append('\n');
-        factorText.append("Overall score: ").append(match.score()).append("/100\n");
-        factorText.append("Distance: ").append(match.distanceKnown() ? match.distanceKm() + " km" : "Unknown (omitted from score denominator)").append('\n');
-        factorText.append("Factors:\n");
-        for (MatchResponse.ScoreFactor f : match.factors()) {
-            factorText.append("- ").append(f.label()).append(": ")
-                    .append(f.included() ? f.points() + "/" + f.maxPoints() : "Omitted")
-                    .append(" (").append(f.detail()).append(")\n");
-        }
-
-        String systemPrompt = """
-                You explain an industrial waste trade match score to a buyer in 2 to 4 concise plain-text sentences.
-                Use ONLY the facts and score factors supplied. Do not invent numbers, recommendations to auto-buy,
-                or missing facts. If distance is unknown or price is outside budget, mention it clearly.
-                """;
-
-        String explanation = sarvamClient.completeChat(systemPrompt, factorText.toString(), EXPLAIN_MAX_TOKENS);
-        return new ExplanationResponse(request.requirementId(), request.listingId(), match.score(), explanation);
+        // Sarvam selects emphasis. Only server-computed facts are rendered.
+        var factors = match.factors();
+        String options = factors.stream().map(f -> f.key() + " - " + f.detail())
+                .collect(java.util.stream.Collectors.joining("\n"));
+        String selected = sarvamClient.completeChat(
+                "Select the most useful match factor to explain first. Return only its exact key.",
+                options, EXPLAIN_MAX_TOKENS).trim();
+        if (!match.equals(matchingService.findPair(request.requirementId(), request.listingId(), principal)))
+            throw new com.example.SARVAM_AI_HACK.exception.ConflictException("Match changed. Review the latest dates and terms.");
+        String details = factors.stream().sorted(java.util.Comparator.comparing(f -> !f.key().equals(selected)))
+                .map(f -> f.label() + " — " + f.detail())
+                .collect(java.util.stream.Collectors.joining(". "));
+        return new ExplanationResponse(request.requirementId(), request.listingId(), match.score(),
+                "Match score " + match.score() + "/100. " + details + ".", match);
     }
 
     DraftResponse parseAndValidateDraft(String targetType, String rawContent) {

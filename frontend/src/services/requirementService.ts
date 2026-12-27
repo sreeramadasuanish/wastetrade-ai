@@ -4,16 +4,19 @@ import type { RequirementRequest, RequirementResponse } from '../types/trade';
 
 export async function fetchMyRequirements(
   page = 0,
-  size = 12
+  size = 12,
+  status?: RequirementResponse['status'],
+  signal?: AbortSignal, filters?: import('../types/marketplace').MarketplaceQuery
 ): Promise<PageResponse<RequirementResponse>> {
   const { data } = await apiClient.get<PageResponse<RequirementResponse>>('/api/v1/requirements', {
-    params: { page, size },
+    params: { status, ...filters, page, size },
+    signal,
   });
   return data;
 }
 
-export async function fetchRequirement(id: string): Promise<RequirementResponse> {
-  const { data } = await apiClient.get<RequirementResponse>(`/api/v1/requirements/${id}`);
+export async function fetchRequirement(id: string, signal?: AbortSignal): Promise<RequirementResponse> {
+  const { data } = await apiClient.get<RequirementResponse>(`/api/v1/requirements/${encodeURIComponent(id)}`, { signal });
   return data;
 }
 

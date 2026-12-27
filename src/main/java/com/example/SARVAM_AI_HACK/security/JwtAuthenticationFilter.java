@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -28,6 +29,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final JwtService jwtService;
+    private final com.example.SARVAM_AI_HACK.service.MarketCalendar calendar;
     private final UserRepository userRepository;
 
     @Override
@@ -50,9 +52,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             AuthenticatedUser tokenUser = jwtService.parseAccessToken(token);
-            Optional<User> dbUser = userRepository.findById(tokenUser.id());
+            String path = request.getServletPath();
+            boolean includeRevision = "GET".equals(request.getMethod())
+                    && (path.equals("/api/v1/admin/stats") || path.equals("/api/v1/requirements")
+                    || path.equals("/api/v1/live/calendar") || path.equals("/api/v1/users/me"));
+            Optional<User> dbUser = includeRevision ? userRepository.findWithBusinessById(tokenUser.id())
+                    : userRepository.findById(tokenUser.id());
             if (dbUser.isPresent() && dbUser.get().getStatus() == UserStatus.ACTIVE) {
                 User user = dbUser.get();
+                if (calendar.enabled()) response.setHeader("X-Market-Clock", calendar.metadata());
+                if (includeRevision) {
+                    response.setHeader("X-Profile-Revision", user.getUpdatedAt() + "/" + user.getBusiness().getUpdatedAt());
+                }
                 AuthenticatedUser principal = new AuthenticatedUser(
                         user.getId(),
                         user.getBusiness().getId(),
@@ -67,6 +78,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         );
                 authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                 SecurityContextHolder.getContext().setAuthentication(authentication);
+                // Preserve the authenticated principal only for this request's SSE completion dispatch.
+                if (request.getRequestURI().equals(request.getContextPath() + "/api/v1/live")) {
+                    new RequestAttributeSecurityContextRepository()
+                            .saveContext(SecurityContextHolder.getContext(), request, response);
+                }
             }
         } catch (JwtException | IllegalArgumentException ex) {
             SecurityContextHolder.clearContext();

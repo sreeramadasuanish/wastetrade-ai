@@ -45,6 +45,11 @@ public class JwtService {
         return Math.max(1L, properties.accessTokenExpiration() / 1000L);
     }
 
+    public Instant expiration(String token) {
+        return Jwts.parser().verifyWith(signingKey).build().parseSignedClaims(token)
+                .getPayload().getExpiration().toInstant();
+    }
+
     public AuthenticatedUser parseAccessToken(String token) {
         Claims claims = Jwts.parser()
                 .verifyWith(signingKey)

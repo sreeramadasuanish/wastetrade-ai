@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { obsolete } from '../services/readQueue';
+import { useAuth } from '../context/AuthContext';
+import { useLiveRead, market, demand, negotiation } from '../services/live';
+import { useCallback, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeftRight,
   ClipboardList,
@@ -18,39 +21,44 @@ import { formatDateTime, formatInr, formatQuantity } from '../utils/format';
 type DashboardView = 'supplier' | 'buyer';
 
 export function DashboardPage() {
-  const [view, setView] = useState<DashboardView>('supplier');
+  const { user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const view: DashboardView = params.get('view') === 'buyer' ? 'buyer' : 'supplier';
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadDashboard = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
+  const loadDashboard = useCallback(async (signal?: AbortSignal, background = false) => {
+    if (!background) setLoading(true);
     setError(null);
     try {
       const response = await fetchDashboard(signal);
+      if (obsolete(signal)) return;
       setData(response);
       // Default to buyer view when the business has buyer activity and no listings yet
       if (
-        response.supplier.totalListings === 0 &&
+        !background && response.supplier.totalListings === 0 &&
         response.buyer.activeRequirements > 0
       ) {
-        setView('buyer');
+        setParams(current => {
+          if (!current.has('view')) current.set('view', 'buyer');
+          return current;
+        }, { replace: true });
       }
     } catch (err) {
-      if (signal?.aborted) return;
+      if (obsolete(signal)) return;
       setError(extractErrorMessage(err));
     } finally {
-      if (!signal?.aborted) {
+      if (!obsolete(signal)) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [setParams]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadDashboard(controller.signal);
-    return () => controller.abort();
-  }, [loadDashboard]);
+  const refreshView = useLiveRead(null, h => demand(h) || negotiation(h) ||
+    (h.ids.businessId === user?.businessId && (market(h) || h.type === 'DRAFT_CHANGED')) ||
+    (market(h) && (!data || data.buyer.activeRequirements > 0 || h.type === 'BUSINESS_CHANGED')),
+    (signal, background) => loadDashboard(signal, background));
 
   const primaryAction =
     view === 'supplier' ? (
@@ -81,7 +89,7 @@ export function DashboardPage() {
           type="button"
           role="tab"
           aria-selected={view === 'supplier'}
-          onClick={() => setView('supplier')}
+          onClick={() => setParams(current => { current.set('view', 'supplier'); return current; })}
           className={`inline-flex min-h-[40px] items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
             view === 'supplier'
               ? 'border-emerald/30 bg-mint text-forest'
@@ -94,7 +102,7 @@ export function DashboardPage() {
           type="button"
           role="tab"
           aria-selected={view === 'buyer'}
-          onClick={() => setView('buyer')}
+          onClick={() => setParams(current => { current.set('view', 'buyer'); return current; })}
           className={`inline-flex min-h-[40px] items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
             view === 'buyer'
               ? 'border-emerald/30 bg-mint text-forest'
@@ -110,7 +118,7 @@ export function DashboardPage() {
           tone="error"
           title="Could not load dashboard"
           action={
-            <Button variant="secondary" onClick={() => void loadDashboard()}>
+            <Button variant="secondary" onClick={() => void refreshView()}>
               Retry
             </Button>
           }
@@ -130,25 +138,26 @@ export function DashboardPage() {
         <div className="space-y-6">
           {/* At most 4 summary cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Link to="/listings" className="block rounded-[12px] focus-visible:outline-none">
-              <Card className="h-full transition-colors hover:border-emerald/50">
+            <Card className="h-full space-y-2">
+              <Link to="/listings?view=all" className="block rounded-[12px] focus-visible:outline-none">
                 <div className="flex items-center justify-between text-sm text-secondary">
-                  <span>Active listings</span>
+                  <span>All owned listings</span>
                   <Package className="h-4 w-4 text-emerald" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold text-ink">
-                  {data.supplier.activeListings}
-                </p>
-                <p className="mt-1 text-xs text-secondary">
-                  {data.supplier.totalListings} total listings
-                </p>
-              </Card>
-            </Link>
+                <p className="mt-2 text-2xl font-semibold text-ink">{data.supplier.totalListings}</p>
+              </Link>
+              <Link to="/listings?view=active" className="block text-sm text-forest underline">
+                {data.supplier.ownerActiveListings} active · Includes fully reserved
+              </Link>
+              <Link to="/listings?scope=published" className="text-xs text-forest underline">
+                {data.supplier.activeListings} published · Includes zero availability
+              </Link>
+            </Card>
 
-            <Link to="/listings" className="block rounded-[12px] focus-visible:outline-none">
+            <div>
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
-                  <span>Available stock</span>
+                  <Link to="/listings?scope=available" className="underline">Available stock</Link>
                   <Package className="h-4 w-4 text-emerald" aria-hidden="true" />
                 </div>
                 {data.supplier.availableQuantityByUnit.length === 0 ? (
@@ -157,16 +166,16 @@ export function DashboardPage() {
                   <ul className="mt-2 space-y-1">
                     {data.supplier.availableQuantityByUnit.map((entry) => (
                       <li key={entry.unit} className="text-base font-semibold text-ink">
-                        {formatQuantity(entry.availableQuantity, entry.unit)}
+                        <Link className="underline" to={`/listings?scope=available&unit=${entry.unit}`}>{formatQuantity(entry.availableQuantity, entry.unit)}</Link>
                       </li>
                     ))}
                   </ul>
                 )}
                 <p className="mt-1 text-xs text-secondary">Grouped by unit</p>
               </Card>
-            </Link>
+            </div>
 
-            <Link to="/offers" className="block rounded-[12px] focus-visible:outline-none">
+            <Link to="/offers?view=active&direction=received&role=supplier" className="block rounded-[12px] focus-visible:outline-none">
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Pending offers</span>
@@ -179,20 +188,21 @@ export function DashboardPage() {
               </Card>
             </Link>
 
-            <Link to="/deals" className="block rounded-[12px] focus-visible:outline-none">
-              <Card className="h-full transition-colors hover:border-emerald/50">
+            <Card className="h-full space-y-2">
+              <Link to="/deals?status=CONFIRMED&role=supplier" className="block rounded-[12px] focus-visible:outline-none">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Active deals</span>
                   <Handshake className="h-4 w-4 text-emerald" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold text-ink">
-                  {data.supplier.confirmedDeals}
-                </p>
-                <p className="mt-1 text-xs text-secondary">
-                  {data.supplier.completedDeals} completed
-                </p>
-              </Card>
-            </Link>
+                <p className="mt-2 text-2xl font-semibold text-ink">{data.supplier.confirmedDeals}</p>
+              </Link>
+              <Link to="/deals?status=COMPLETED&role=supplier" className="text-xs text-forest underline">
+                {data.supplier.completedDeals} completed deals · View history
+              </Link>
+              <Link to="/deals?status=CANCELLED&role=supplier" className="block text-xs text-forest underline">
+                {data.supplier.cancelledDeals} cancelled deals
+              </Link>
+            </Card>
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -200,7 +210,7 @@ export function DashboardPage() {
             <Card className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-ink">Recent listings</h2>
-                <Link to="/listings" className="text-sm font-medium text-forest hover:underline">
+                <Link to="/listings?view=all" className="text-sm font-medium text-forest hover:underline">
                   View all
                 </Link>
               </div>
@@ -224,8 +234,9 @@ export function DashboardPage() {
                         >
                           {item.material}
                         </Link>
+                          <DateRange eligibility={item.eligibility} start={item.availableFrom} end={item.availableUntil} />
                         <p className="text-xs text-secondary">
-                          {formatQuantity(item.availableQuantity, item.unit)} ·{' '}
+                          {item.eligibility.eligible ? `${formatQuantity(item.availableQuantity, item.unit)} available` : item.status} ·{' '}
                           {formatInr(item.pricePerUnit)} / {item.unit}
                         </p>
                       </div>
@@ -240,7 +251,7 @@ export function DashboardPage() {
             <Card className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-ink">Pending offers</h2>
-                <Link to="/offers" className="text-sm font-medium text-forest hover:underline">
+            <Link to="/offers?view=active&direction=received&role=supplier" className="text-sm font-medium text-forest hover:underline">
                   View all
                 </Link>
               </div>
@@ -277,7 +288,7 @@ export function DashboardPage() {
           <Card className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg font-semibold text-ink">Active deals</h2>
-              <Link to="/deals" className="text-sm font-medium text-forest hover:underline">
+              <Link to="/deals?status=CONFIRMED&role=supplier" className="text-sm font-medium text-forest hover:underline">
                 View all
               </Link>
             </div>
@@ -313,7 +324,7 @@ export function DashboardPage() {
         <div className="space-y-6">
           {/* At most 4 summary cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Link to="/requirements" className="block rounded-[12px] focus-visible:outline-none">
+            <Link to="/requirements?view=active" className="block rounded-[12px] focus-visible:outline-none">
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Active requirements</span>
@@ -322,11 +333,11 @@ export function DashboardPage() {
                 <p className="mt-2 text-2xl font-semibold text-ink">
                   {data.buyer.activeRequirements}
                 </p>
-                <p className="mt-1 text-xs text-secondary">Published buying needs</p>
+                <p className="mt-1 text-xs text-secondary">Open demand with an outstanding balance</p>
               </Card>
             </Link>
 
-            <Link to="/matches" className="block rounded-[12px] focus-visible:outline-none">
+            <Link to="/matches?scope=all" className="block rounded-[12px] focus-visible:outline-none">
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Eligible matches</span>
@@ -339,7 +350,7 @@ export function DashboardPage() {
               </Card>
             </Link>
 
-            <Link to="/offers" className="block rounded-[12px] focus-visible:outline-none">
+            <Link to="/offers?view=active&direction=received&role=buyer" className="block rounded-[12px] focus-visible:outline-none">
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Pending offers</span>
@@ -352,20 +363,21 @@ export function DashboardPage() {
               </Card>
             </Link>
 
-            <Link to="/deals" className="block rounded-[12px] focus-visible:outline-none">
-              <Card className="h-full transition-colors hover:border-emerald/50">
+            <Card className="h-full space-y-2">
+              <Link to="/deals?status=CONFIRMED&role=buyer" className="block rounded-[12px] focus-visible:outline-none">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Active deals</span>
                   <Handshake className="h-4 w-4 text-emerald" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold text-ink">
-                  {data.buyer.confirmedDeals}
-                </p>
-                <p className="mt-1 text-xs text-secondary">
-                  {data.buyer.completedDeals} completed
-                </p>
-              </Card>
-            </Link>
+                <p className="mt-2 text-2xl font-semibold text-ink">{data.buyer.confirmedDeals}</p>
+              </Link>
+              <Link to="/deals?status=COMPLETED&role=buyer" className="text-xs text-forest underline">
+                {data.buyer.completedDeals} completed deals · View history
+              </Link>
+              <Link to="/deals?status=CANCELLED&role=buyer" className="block text-xs text-forest underline">
+                {data.buyer.cancelledDeals} cancelled deals
+              </Link>
+            </Card>
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -373,7 +385,7 @@ export function DashboardPage() {
             <Card className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-ink">Recent requirements</h2>
-                <Link to="/requirements" className="text-sm font-medium text-forest hover:underline">
+                <Link to="/requirements?view=all" className="text-sm font-medium text-forest hover:underline">
                   View all
                 </Link>
               </div>
@@ -392,11 +404,14 @@ export function DashboardPage() {
                     <li key={req.id} className="flex items-center justify-between gap-3 py-3">
                       <div className="min-w-0">
                         <Link
-                          to={`/matches?requirementId=${req.id}`}
+                          to={req.eligibility.eligible
+                            ? `/matches?requirementId=${req.id}`
+                            : '/requirements?view=all'}
                           className="truncate text-sm font-semibold text-ink hover:text-forest hover:underline"
                         >
                           {req.material}
                         </Link>
+                          <DateRange eligibility={req.eligibility} demand start={req.requiredFrom} end={req.requiredBy} />
                         <p className="text-xs text-secondary">
                           {formatQuantity(req.quantity, req.unit)} · {formatInr(req.minPrice)} –{' '}
                           {formatInr(req.maxPrice)}
@@ -416,7 +431,7 @@ export function DashboardPage() {
             <Card className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-ink">Pending offers</h2>
-                <Link to="/offers" className="text-sm font-medium text-forest hover:underline">
+                <Link to="/offers?view=active&direction=received&role=buyer" className="text-sm font-medium text-forest hover:underline">
                   View all
                 </Link>
               </div>
@@ -453,7 +468,7 @@ export function DashboardPage() {
           <Card className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg font-semibold text-ink">Active deals</h2>
-              <Link to="/deals" className="text-sm font-medium text-forest hover:underline">
+              <Link to="/deals?status=CONFIRMED&role=buyer" className="text-sm font-medium text-forest hover:underline">
                 View all
               </Link>
             </div>
@@ -487,3 +502,4 @@ export function DashboardPage() {
     </div>
   );
 }
+import { DateRange } from '../components/BusinessDates';

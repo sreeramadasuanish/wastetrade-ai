@@ -136,9 +136,9 @@ public class SarvamClient {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(payload)
                 .retrieve()
-                .body(String.class), "AI assistant");
+                .body(String.class), "request");
 
-        JsonNode root = parseJson(raw, "AI assistant");
+        JsonNode root = parseJson(raw, "request");
         JsonNode choice = root.path("choices").path(0);
         String finishReason = choice.path("finish_reason").asString("");
         JsonNode contentNode = choice.path("message").path("content");

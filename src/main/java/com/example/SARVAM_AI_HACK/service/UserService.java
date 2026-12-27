@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserService {
 
     private final UserRepository userRepository;
+    private final LiveUpdates live;
 
     @Transactional(readOnly = true)
     public UserResponse getCurrentUser(AuthenticatedUser principal) {
@@ -29,6 +30,7 @@ public class UserService {
                 .orElseThrow(() -> new ResourceNotFoundException("User account not found."));
         user.setName(update.name().trim());
         user = userRepository.save(user);
+        live.user(user);
         return UserResponse.from(user);
     }
 }

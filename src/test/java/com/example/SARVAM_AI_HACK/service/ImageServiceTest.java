@@ -7,6 +7,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.nio.file.Path;
+import java.io.IOException;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -69,5 +75,23 @@ class ImageServiceTest {
     void rejectsPathTraversalKey() {
         ImageService service = new ImageService(tempDir.toString());
         assertThrows(BadRequestException.class, () -> service.loadImage("../secret.txt"));
+    }
+
+    @Test
+    void failedStorageWriteRemovesTemporaryAndFinalFiles() throws Exception {
+        ImageService service = new ImageService(tempDir.toString());
+        var file = mock(org.springframework.web.multipart.MultipartFile.class);
+        when(file.isEmpty()).thenReturn(false);
+        when(file.getSize()).thenReturn((long) VALID_PNG.length);
+        when(file.getContentType()).thenReturn("image/png");
+        when(file.getInputStream()).thenThrow(new IOException("fixture write failure"));
+
+        assertThrows(IllegalStateException.class, () -> service.storeListingImage(file));
+        Path listingDir = tempDir.resolve("listings");
+        if (java.nio.file.Files.exists(listingDir)) {
+            try (var files = java.nio.file.Files.list(listingDir)) {
+                assertEquals(0, files.count());
+            }
+        }
     }
 }

@@ -1,0 +1,166 @@
+// Run via node tests/stage1.mjs --stage4 on an isolated PostgreSQL cluster.
+import assert from 'node:assert/strict';
+
+export async function verifyTrades({browser,ui,password,call,listing,supply,publish,offer,accept,inventory,sql,compete}){
+  const path=o=>'offers/'+o.id;
+  const approve=o=>path(o)+'/accept';
+  const history=(o,actor='supplier')=>call(actor,path(o));
+  const current=async(o,actor)=>(await history(o,actor)).revisions.at(-1);
+  const terms={quantity:'20',pricePerUnit:'13'};
+  const rows=()=>call('supplier','offers?actionable=true&direction=received&role=supplier&size=1');
+  const dashboard=async()=> (await call('supplier','dashboard')).supplier.receivedPendingOffers;
+  const stock=await supply('Copper');
+  const a=await offer('buyer',stock.id,80);
+  const b=await offer('other',stock.id,80);
+  assert.equal((await rows()).totalElements,2);
+  assert.equal(await dashboard(),2);
+  const codes=await compete(stock.id,[approve(a),approve(b)]);
+  assert.deepEqual([...codes].sort(),[201,409]);
+  await inventory(stock.id,100,80);
+  const [won,lost]=codes[0]===201?[a,b]:[b,a];
+  const smaller=await current(lost);
+  assert.ok(!smaller.canAccept && smaller.canCounter && smaller.canReject);
+  assert.equal(+smaller.maxQuantity,20);
+  assert.equal((await rows()).totalElements,1);
+  const rest=await accept((await offer('buyer',stock.id,20)).id);
+  assert.equal(await dashboard(),0);
+  assert.equal((await rows()).totalElements,0);
+  assert.equal((await current(lost)).canReject,true);
+  await call('supplier','deals/'+rest.id+'/cancel',{});
+  assert.equal(await dashboard(),1);
+  await call('supplier','listings/'+stock.id+'/close',{});
+  assert.equal((await rows()).totalElements,0);
+  await accept(lost.id,409);
+  await call('supplier',path(lost)+'/reject',{});
+  const wonDeal=(await current(won)).dealId;
+  await call('supplier','deals/'+wonDeal+'/complete',{});
+  await inventory(stock.id,20,0);
+  console.log('PASS competing buyers, counters, pagination, metrics, recovery, closed history');
+
+  for(const action of ['complete','cancel']){
+    const {id}=await supply('Steel');
+    const p=await offer('buyer',id,30);
+    assert.deepEqual((await compete(id,[approve(p),approve(p)])).sort(),[201,409]);
+    const d=(await current(p)).dealId;
+    assert.equal(sql("select count(*) from deals where offer_id='"+p.id+"'"),'1');
+    const base='deals/'+d+'/';
+    const results=await compete(id,[base+'complete',{actor:'buyer',path:base+action}]);
+    assert.deepEqual([...results].sort(),[200,409]);
+    const state=(await call('buyer','deals/'+d)).status;
+    assert.equal(state,results[0]===200||action==='complete'?'COMPLETED':'CANCELLED');
+    await inventory(id,state==='COMPLETED'?70:100,0);
+    console.log('PASS WT-13 complete vs',action,results,state);
+  }
+  const item=await supply('Tin');
+  const race=await offer('buyer',item.id,70);
+  const result=await compete(item.id,[path(race)+'/reject',{path:path(race)+'/counter',body:terms}]);
+  assert.ok([[200,409],[409,201]].some(pair=>pair.join()===result.join()));
+  assert.equal((await history(race)).revisions.length,result[0]===200?1:2);
+  const edit=await offer('other',item.id,90);
+  const change={method:'PUT',path:'listings/'+item.id,body:{...listing('Tin','30'),revision:item.revision}};
+  const changed=await compete(item.id,[approve(edit),change]);
+  assert.ok(['201,409','409,200'].includes(changed.join()));
+  await inventory(item.id,changed[0]===201?100:30,changed[0]===201?90:0);
+  const closed=await supply('Aluminium');
+  const proposal=await offer('buyer',closed.id,10);
+  const closure=await compete(closed.id,[approve(proposal),'listings/'+closed.id+'/close']);
+  assert.ok(['201,200','409,200'].includes(closure.join()));
+  await inventory(closed.id,100,closure[0]===201?10:0);
+  console.log('PASS reject vs counter, stock edit and listing closure races');
+
+  const requirement={material:'Lead',category:'METAL',quantity:'100',unit:'KG',minimumQuality:'B',minPrice:'1',maxPrice:'20',location:'Pune'};
+  const make=()=>publish('buyer','requirements',requirement);
+  const linked=(r,l)=>call('buyer','offers',{listingId:l.id,requirementId:r.id,quantity:'70',pricePerUnit:'12'},201);
+  const first=await supply('Lead'), other=await publish('other','listings',listing('Lead'));
+  const r=await make(), x=await linked(r,first), y=await linked(r,other);
+  const coverage=await compete(r.id,[approve(x),{actor:'other',path:approve(y)}],'requirements');
+  assert.deepEqual([...coverage].sort(),[201,409]);
+  const remaining=async()=>+(await call('buyer','requirements/'+r.id)).outstandingQuantity;
+  assert.equal(await remaining(),30);
+  const winner=coverage[0]===201?x:y;
+  const loser=winner===x?y:x;
+  assert.equal(+(await current(loser,'buyer')).maxQuantity,30);
+  await call('buyer','deals/'+(await current(winner,'buyer')).dealId+'/cancel',{});
+  assert.equal(await remaining(),100);
+  const next=await make(), z=await linked(next,first);
+  const status=await compete(next.id,[approve(z),{actor:'buyer',path:'requirements/'+next.id+'/close'}],'requirements');
+  assert.ok(['201,200','409,200'].includes(status.join()));
+  assert.equal((await call('buyer','requirements/'+next.id)).status,'CLOSED');
+  await inventory(first.id,100,status[0]===201?70:0);
+  console.log('PASS two suppliers, linked cap, cancellation and requirement closure');
+
+  const rollback=await supply('Zinc'), pending=await offer('buyer',rollback.id,40);
+  sql("create function rollback_fixture() returns trigger language plpgsql as $$begin raise exception 'test rollback'; end$$; create constraint trigger fail_commit after insert on deals deferrable initially deferred for each row execute function rollback_fixture()");
+  try {
+    await accept(pending.id,500);
+    assert.equal((await current(pending)).status,'PENDING');
+    await inventory(rollback.id,100,0);
+  } finally { sql('drop trigger fail_commit on deals; drop function rollback_fixture()'); }
+  console.log('PASS failed commit rollback');
+
+  async function login(actor){
+    const page=await browser.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(ui+'/login');
+    await page.fill('#login-email',actor+'@example.org');
+    await page.fill('#login-password',password);
+    await page.click('button[type=submit]');
+    await page.waitForURL(ui+'/');
+    return page;
+  }
+  const [seller,buyer]=await Promise.all(['supplier','buyer'].map(login));
+  const open=(page,o)=>page.goto(ui+'/'+path(o),{waitUntil:'networkidle'});
+  const button=(page,name)=>page.getByRole('button',{name,exact:true});
+  await open(seller,pending);
+  await button(seller,'Counteroffer').click();
+  await seller.fill('#offer-quantity','30');
+  await button(seller,'Send counteroffer').click();
+  await seller.waitForURL(url=>url.pathname.startsWith('/offers/')&&!url.pathname.endsWith(pending.id));
+  const latest=await current(pending,'buyer');
+  assert.equal(latest.threadId,pending.id);
+  assert.ok(latest.canAccept && !latest.canWithdraw);
+  await open(buyer,pending);
+  await button(buyer,'Accept offer').click();
+  await button(buyer,'Accept & reserve').click();
+  await buyer.waitForURL('**/deals/*');
+  await inventory(rollback.id,100,30);
+  await button(buyer,'Mark completed').click();
+  await button(buyer,'Complete deal').click();
+  await buyer.getByText('COMPLETED',{exact:true}).first().waitFor();
+  await inventory(rollback.id,70,0);
+  console.log('PASS browser counter, accept and complete');
+  const stale=await offer('buyer',rollback.id,20);
+  await open(seller,stale);
+  await button(seller,'Accept offer').click();
+  await call('buyer',path(stale)+'/withdraw',{});
+  await button(seller,'Accept & reserve').click();
+  await seller.getByText('WITHDRAWN',{exact:true}).first().waitFor();
+  assert.equal(await button(seller,'Accept offer').count(),0);
+  const retry=await offer('buyer',rollback.id,20);
+  await open(seller,retry);
+  await button(seller,'Counteroffer').click();
+  await seller.fill('#offer-quantity','50');
+  await accept((await offer('other',rollback.id,40)).id);
+  const conflict=seller.waitForResponse(r=>r.url().endsWith('/counter')&&r.status()===409);
+  await button(seller,'Send counteroffer').click();
+  await conflict;
+  await seller.waitForLoadState('networkidle');
+  await button(seller,'Send counteroffer').filter({visible:true}).waitFor();
+  assert.equal(await seller.inputValue('#offer-quantity'),'50');
+  assert.ok(await button(seller,'Send counteroffer').isDisabled());
+  console.log('PASS stale confirmation and counter conflict recovery');
+  await open(seller,retry);
+  let count=0;
+  await seller.route('**/offers/'+retry.id+'/accept',async route=>{
+    count++;
+    const result=await route.fetch();
+    assert.equal(result.status(),201);
+    await route.abort('connectionreset');
+  });
+  await button(seller,'Accept offer').click();
+  await button(seller,'Accept & reserve').click();
+  await seller.getByText('ACCEPTED',{exact:true}).first().waitFor();
+  assert.equal(count,1);
+  await inventory(rollback.id,70,60);
+  console.log('PASS lost response after commit, no duplicate submission');
+}

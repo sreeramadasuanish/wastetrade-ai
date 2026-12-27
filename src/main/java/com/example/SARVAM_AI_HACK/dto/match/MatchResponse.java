@@ -9,7 +9,11 @@ public record MatchResponse(
         int score,
         String distanceKm,
         boolean distanceKnown,
-        List<ScoreFactor> factors
+        List<ScoreFactor> factors,
+        String dateFact,
+        java.time.LocalDate requiredFrom,
+        java.time.LocalDate requiredBy,
+        java.time.Instant requirementUpdatedAt
 ) {
     public record ScoreFactor(
             String key,

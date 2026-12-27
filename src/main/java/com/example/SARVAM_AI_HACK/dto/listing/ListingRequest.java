@@ -12,6 +12,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import com.example.SARVAM_AI_HACK.dto.common.DateInput;
 
 public record ListingRequest(
         @NotNull(message = "Category is required.")
@@ -55,6 +56,9 @@ public record ListingRequest(
         @Digits(integer = 3, fraction = 6, message = "Longitude supports up to 6 decimal places.")
         BigDecimal longitude,
 
-        ListingStatus status
+        ListingStatus status,
+        Long revision,
+        DateInput availableFrom,
+        DateInput availableUntil
 ) {
 }

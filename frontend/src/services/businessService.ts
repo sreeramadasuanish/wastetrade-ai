@@ -1,8 +1,8 @@
 import { apiClient } from './api';
 import type { BusinessResponse, BusinessUpdate } from '../types/auth';
 
-export async function fetchBusiness(businessId: string): Promise<BusinessResponse> {
-  const { data } = await apiClient.get<BusinessResponse>(`/api/v1/businesses/${businessId}`);
+export async function fetchBusiness(businessId: string, signal?: AbortSignal): Promise<BusinessResponse> {
+  const { data } = await apiClient.get<BusinessResponse>(`/api/v1/businesses/${businessId}`, { signal });
   return data;
 }
 

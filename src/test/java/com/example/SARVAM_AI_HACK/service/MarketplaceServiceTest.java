@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -43,7 +44,7 @@ class MarketplaceServiceTest {
     void setUp() {
         listingRepository = mock(ListingRepository.class);
         dealRepository = mock(DealRepository.class);
-        marketplaceService = new MarketplaceService(listingRepository, dealRepository);
+        marketplaceService = new MarketplaceService(new MarketCalendar(java.time.Clock.systemUTC(), true), listingRepository, dealRepository);
     }
 
     @Test
@@ -84,12 +85,7 @@ class MarketplaceServiceTest {
         when(dealRepository.sumConfirmedQuantitiesByListingIds(List.of(listing.getId())))
                 .thenReturn(List.of(reservation));
 
-        PageResponse<ListingSummary> response = marketplaceService.searchActiveListings(
-                "alum", MaterialCategory.METAL,
-                new BigDecimal("100"), new BigDecimal("200"),
-                new BigDecimal("500"), QualityGrade.B, "Pune",
-                "price_asc", 0, 100
-        );
+        PageResponse<ListingSummary> response = marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "q", "alum", "category", "METAL", "minPrice", "100", "maxPrice", "200", "minQuantity", "500", "minQuality", "B", "city", "Pune", "sort", "price_asc"), 0, 100);
 
         assertEquals(1, response.items().size());
         ListingSummary summary = response.items().get(0);
@@ -108,35 +104,19 @@ class MarketplaceServiceTest {
     void rejectsInvalidPriceRangeQuantityAndSortOption() {
         assertThrows(
                 BadRequestException.class,
-                () -> marketplaceService.searchActiveListings(
-                        null, null,
-                        new BigDecimal("300"), new BigDecimal("100"),
-                        null, null, null, "newest", 0, 12
-                )
+                () -> marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "minPrice", "300", "maxPrice", "100", "sort", "newest"), 0, 12)
         );
         assertThrows(
                 BadRequestException.class,
-                () -> marketplaceService.searchActiveListings(
-                        null, null,
-                        new BigDecimal("-1"), null,
-                        null, null, null, "newest", 0, 12
-                )
+                () -> marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "minPrice", "-1", "sort", "newest"), 0, 12)
         );
         assertThrows(
                 BadRequestException.class,
-                () -> marketplaceService.searchActiveListings(
-                        null, null,
-                        null, null,
-                        new BigDecimal("-10"), null, null, "newest", 0, 12
-                )
+                () -> marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "minQuantity", "-10", "sort", "newest"), 0, 12)
         );
         assertThrows(
                 BadRequestException.class,
-                () -> marketplaceService.searchActiveListings(
-                        null, null,
-                        null, null,
-                        null, null, null, "invalid_sort", 0, 12
-                )
+                () -> marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "sort", "invalid_sort"), 0, 12)
         );
     }
 
@@ -145,9 +125,7 @@ class MarketplaceServiceTest {
         when(listingRepository.findAll(ArgumentMatchers.<Specification<WasteListing>>any(), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
-        PageResponse<ListingSummary> response = marketplaceService.searchActiveListings(
-                null, null, null, null, null, null, null, "quantity_desc", -3, 0
-        );
+        PageResponse<ListingSummary> response = marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "sort", "quantity_desc"), -3, 0);
 
         assertEquals(0, response.items().size());
         ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
@@ -155,6 +133,6 @@ class MarketplaceServiceTest {
         Pageable captured = pageableCaptor.getValue();
         assertEquals(0, captured.getPageNumber());
         assertEquals(MarketplaceService.DEFAULT_PAGE_SIZE, captured.getPageSize());
-        assertEquals(Sort.Direction.DESC, captured.getSort().getOrderFor("remainingQuantity").getDirection());
+        assertTrue(captured.getSort().isUnsorted()); // Criteria orders by derived stock.
     }
 }

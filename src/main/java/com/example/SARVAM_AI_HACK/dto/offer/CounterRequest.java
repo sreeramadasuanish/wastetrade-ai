@@ -15,6 +15,7 @@ public record CounterRequest(
         @NotNull(message = "Price per unit is required.")
         @DecimalMin(value = "0.01", message = "Price per unit must be greater than zero.")
         @Digits(integer = 16, fraction = 2, message = "Price supports up to 2 decimal places.")
-        BigDecimal pricePerUnit
+        BigDecimal pricePerUnit,
+        String reviewToken
 ) {
 }

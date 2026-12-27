@@ -19,7 +19,7 @@ export function MaterialCard({ listing, isOwnBusiness = false }: MaterialCardPro
         listingId={listing.id}
         hasImage={listing.hasImage}
         alt={listing.material}
-        version={listing.updatedAt}
+        version={listing.imageVersion ?? listing.updatedAt}
       />
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-start justify-between gap-2">
@@ -34,6 +34,7 @@ export function MaterialCard({ listing, isOwnBusiness = false }: MaterialCardPro
           {isOwnBusiness && <StatusBadge label="Your listing" tone="mint" />}
         </div>
 
+        <DateRange eligibility={listing.eligibility} start={listing.availableFrom} end={listing.availableUntil} />
         <p className="flex items-center gap-1.5 truncate text-sm text-secondary">
           <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="truncate">{listing.location}</span>
@@ -41,7 +42,7 @@ export function MaterialCard({ listing, isOwnBusiness = false }: MaterialCardPro
 
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border-subtle pt-3 text-sm">
           <span className="font-medium text-ink">
-            {formatQuantity(listing.availableQuantity, listing.unit)}
+            {formatQuantity(listing.availableQuantity, listing.unit)} available
           </span>
           <span className="font-semibold text-forest">
             {formatInr(listing.pricePerUnit)} / {listing.unit}
@@ -61,3 +62,4 @@ export function MaterialCard({ listing, isOwnBusiness = false }: MaterialCardPro
     </Card>
   );
 }
+import { DateRange } from '../components/BusinessDates';

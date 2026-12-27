@@ -37,7 +37,7 @@ class RequirementServiceTest {
         requirementRepository = mock(RequirementRepository.class);
         businessRepository = mock(BusinessRepository.class);
         userRepository = mock(UserRepository.class);
-        requirementService = new RequirementService(requirementRepository, businessRepository, userRepository);
+        requirementService = new RequirementService(requirementRepository, businessRepository, userRepository, new LiveUpdates(false, null), new MarketCalendar(java.time.Clock.systemUTC(), true));
 
         business = new Business();
         business.setId(UUID.randomUUID());
@@ -65,7 +65,7 @@ class RequirementServiceTest {
                 MaterialCategory.PLASTIC, "HDPE Regrind", MaterialUnit.KG,
                 new BigDecimal("2500.000"), QualityGrade.B,
                 new BigDecimal("60.00"), new BigDecimal("85.00"),
-                "Ahmedabad, Gujarat", null, null, "Washed pellets preferred"
+                "Ahmedabad, Gujarat", null, null, "Washed pellets preferred", null, null, null
         );
 
         RequirementResponse created = requirementService.createDraft(owner, req);
@@ -87,6 +87,7 @@ class RequirementServiceTest {
         entity.setLocation("Ahmedabad");
         entity.setStatus(RequirementStatus.DRAFT);
 
+        when(requirementRepository.findForUpdate(created.id())).thenReturn(Optional.of(entity));
         when(requirementRepository.findById(created.id())).thenReturn(Optional.of(entity));
 
         assertThrows(ForbiddenException.class, () -> requirementService.getRequirement(created.id(), other));
@@ -106,7 +107,7 @@ class RequirementServiceTest {
                 MaterialCategory.PAPER, "Kraft Waste", MaterialUnit.TONNE,
                 new BigDecimal("10.000"), QualityGrade.B,
                 new BigDecimal("15000.00"), new BigDecimal("12000.00"),
-                "Mumbai", null, null, null
+                "Mumbai", null, null, null, null, null, null
         );
         assertThrows(BadRequestException.class, () -> requirementService.createDraft(owner, bad));
     }

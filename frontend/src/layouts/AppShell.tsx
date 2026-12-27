@@ -1,8 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { activityStore } from '../services/calendarActivity';
+import { useSyncExternalStore, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeftRight, Building2, ClipboardList, Handshake, Home, LayoutDashboard, LogOut, Menu, Package, ShieldCheck, Sparkles, Store, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { BrandLogo, Button } from '../components';
+
+function CalendarNotices() {
+  const notices = useSyncExternalStore(activityStore.subscribe, activityStore.get);
+  return <aside aria-live="polite" aria-atomic="true" aria-label="Market updates"
+    className="min-w-0 flex-1 overflow-hidden empty:hidden">
+    {notices.length>0 && <div className="flex items-center gap-1 rounded-xl bg-mint px-2 text-sm">
+      <div className="max-h-12 flex-1 overflow-y-auto" tabIndex={0} aria-label="Market updates list">
+        {notices.map(item=><NavLink key={item.key} to={item.href}
+          className="flex min-h-11 items-center text-forest underline">{item.text} · {item.ids.length}</NavLink>)}
+      </div>
+      <Button variant="ghost" onClick={activityStore.dismiss}>Dismiss</Button>
+    </div>}
+  </aside>;
+}
 
 interface NavItem {
   to: string;
@@ -174,7 +189,7 @@ export function AppShell() {
 
       {/* Main layout column */}
       <div className="flex min-h-screen flex-col lg:pl-[240px]">
-        <header className="sticky top-0 z-20 flex h-[64px] items-center justify-between gap-4 border-b border-border-subtle bg-white px-4 sm:px-6">
+        <header className="group sticky top-0 z-20 flex h-[64px] items-center justify-between gap-4 border-b border-border-subtle bg-white px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               ref={menuButtonRef}
@@ -185,7 +200,7 @@ export function AppShell() {
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
-            <div className="flex items-center gap-2 lg:hidden">
+            <div className="flex items-center gap-2 lg:hidden group-has-[aside:not(:empty)]:hidden">
               <BrandLogo className="h-8 w-8" />
               <span className="text-sm font-semibold tracking-tight text-forest sm:text-base">
                 WasteTrade AI
@@ -196,10 +211,11 @@ export function AppShell() {
             </span>
           </div>
 
+          <CalendarNotices />
           {user && (
             <NavLink
               to="/profile"
-              className="hidden items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-canvas sm:inline-flex"
+              className="hidden max-w-[30%] items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-canvas sm:inline-flex"
             >
               <Building2 className="h-4 w-4 text-forest" aria-hidden="true" />
               <span className="max-w-[200px] truncate">{user.businessName}</span>

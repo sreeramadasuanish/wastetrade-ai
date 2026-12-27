@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {readQueue,obsolete} from '../frontend/src/services/readQueue.ts';
+import {setTimeout as wait} from 'node:timers/promises';
+let active=0, count=0;
+const rendered=[];
+const q=readQueue(async signal=>{
+  assert.equal(++active,1);
+  const n=++count;
+  await wait(20);
+  if(!obsolete(signal)) rendered.push(n);
+  active--;
+});
+const first=q.run(false);
+await wait(1);
+for(let i=0;i<50;i++) q.invalidate();
+await first;
+assert.deepEqual(rendered,[2]);
+for(let i=0;i<50;i++) q.invalidate();
+await wait(220);
+assert.deepEqual(rendered,[2,3]);
+const last=q.run();
+await wait(1);
+q.dispose();
+await last;
+assert.equal(count,4);
+assert.deepEqual(rendered,[2,3]);
+console.log('PASS one in flight, trailing read, burst deduplication, stale suppression, unmount');

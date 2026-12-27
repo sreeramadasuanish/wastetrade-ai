@@ -30,7 +30,7 @@ public class CorsConfig {
                 List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
         );
         config.setAllowedHeaders(List.of("*"));
-        config.setExposedHeaders(List.of("Authorization"));
+        config.setExposedHeaders(List.of("Authorization", "X-Profile-Revision", "X-Market-Clock"));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 

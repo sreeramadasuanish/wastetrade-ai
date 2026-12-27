@@ -49,7 +49,7 @@ class AuthServiceTest {
                 900_000L,
                 1_209_600_000L
         ));
-        authService = new AuthService(businessRepository, userRepository, passwordEncoder, jwtService);
+        authService = new AuthService(businessRepository, userRepository, passwordEncoder, jwtService, new LiveUpdates(false, null));
     }
 
     @Test

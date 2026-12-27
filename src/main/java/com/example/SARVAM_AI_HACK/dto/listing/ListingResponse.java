@@ -6,12 +6,14 @@ import com.example.SARVAM_AI_HACK.entity.MaterialUnit;
 import com.example.SARVAM_AI_HACK.entity.QualityGrade;
 import com.example.SARVAM_AI_HACK.entity.WasteListing;
 
+import com.example.SARVAM_AI_HACK.dto.common.Eligibility;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.UUID;
 
 public record ListingResponse(
+        Eligibility eligibility,
         UUID id,
         UUID businessId,
         String businessName,
@@ -29,19 +31,31 @@ public record ListingResponse(
         String latitude,
         String longitude,
         boolean hasImage,
+        UUID imageVersion,
         String imageUrl,
         ListingStatus status,
+        java.time.LocalDate availableFrom,
+        java.time.LocalDate availableUntil,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        long revision,
+        String maxOfferQuantity,
+        String offerRestriction
 ) {
-    public static ListingResponse from(WasteListing listing, BigDecimal reservedQuantity) {
+    public static ListingResponse from(java.time.LocalDate today, WasteListing listing, BigDecimal reservedQuantity) {
+        return from(today, listing, reservedQuantity, null, null);
+    }
+
+    public static ListingResponse from(java.time.LocalDate today, WasteListing listing, BigDecimal reservedQuantity,
+                                       BigDecimal maximum, String restriction) {
         BigDecimal remaining = listing.getRemainingQuantity().setScale(3, RoundingMode.HALF_UP);
         BigDecimal reserved = (reservedQuantity == null ? BigDecimal.ZERO : reservedQuantity)
                 .setScale(3, RoundingMode.HALF_UP);
-        BigDecimal available = remaining.subtract(reserved).max(BigDecimal.ZERO).setScale(3, RoundingMode.HALF_UP);
+        BigDecimal available = listing.availableQuantity(reserved).setScale(3, RoundingMode.HALF_UP);
         boolean hasImage = listing.getImageKey() != null && !listing.getImageKey().isBlank();
 
         return new ListingResponse(
+                Eligibility.supply(listing, available, today),
                 listing.getId(),
                 listing.getBusiness().getId(),
                 listing.getBusiness().getName(),
@@ -59,10 +73,16 @@ public record ListingResponse(
                 toPlainOrNull(listing.getLatitude()),
                 toPlainOrNull(listing.getLongitude()),
                 hasImage,
+                hasImage ? UUID.nameUUIDFromBytes(listing.getImageKey().getBytes(java.nio.charset.StandardCharsets.UTF_8)) : null,
                 hasImage ? "/api/v1/listings/" + listing.getId() + "/image" : null,
                 listing.getStatus(),
+                listing.getAvailableFrom(),
+                listing.getAvailableUntil(),
                 listing.getCreatedAt(),
-                listing.getUpdatedAt()
+                listing.getUpdatedAt(),
+                listing.getRevision(),
+                (maximum == null ? available : maximum).toPlainString(),
+                restriction
         );
     }
 

@@ -63,6 +63,7 @@ export function ListingImage({
       src={src}
       alt={alt}
       className={`aspect-[16/10] w-full object-cover ${className}`}
+      onError={() => setSrc(null)}
     />
   );
 }

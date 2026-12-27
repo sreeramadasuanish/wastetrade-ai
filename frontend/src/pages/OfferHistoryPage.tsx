@@ -1,5 +1,9 @@
+import { DateRange } from '../components/BusinessDates';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead, demand } from '../services/live';
+import { useCurrentView, useDraftGuard } from '../services/viewLifecycle';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import {
   Button,
@@ -12,7 +16,7 @@ import {
 } from '../components';
 import { OfferTermsForm } from '../components/OfferTermsForm';
 import { useAuth } from '../context/AuthContext';
-import { extractErrorMessage, extractFieldErrors } from '../services/api';
+import { extractErrorMessage, extractFieldErrors, uncertainMutation } from '../services/api';
 import {
   acceptOffer,
   counterOffer,
@@ -36,79 +40,115 @@ type PendingAction = 'accept' | 'reject' | 'withdraw' | null;
 
 export function OfferHistoryPage() {
   const { id } = useParams<{ id: string }>();
+  return id ? <Negotiation key={id} id={id} /> : null;
+}
+
+function Negotiation({ id }: {id: string}) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const {state} = useLocation();
 
+  const currentView = useCurrentView(id);
   const [history, setHistory] = useState<OfferHistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const [showCounterForm, setShowCounterForm] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [counterId, setCounterId] = useState<string | null>(null);
   const [counterSubmitting, setCounterSubmitting] = useState(false);
-  const [counterError, setCounterError] = useState<string | null>(null);
   const [counterFieldErrors, setCounterFieldErrors] = useState<Record<string, string>>({});
 
-  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [confirmation, setConfirmation] = useState<{action: PendingAction; snapshot: string} | null>(null);
+  const pendingAction = confirmation?.action;
   const [actionLoading, setActionLoading] = useState(false);
 
-  const loadHistory = useCallback(async (offerId: string, signal?: AbortSignal) => {
-    setLoading(true);
+  const loadHistory = useCallback(async (offerId: string, signal?: AbortSignal, background = false) => {
+    if (!background) setConfirmation(null);
     setError(null);
     try {
       const data = await fetchOfferHistory(offerId, signal);
-      setHistory(data);
+      if (!obsolete(signal)) setHistory(data);
     } catch (err) {
-      if (signal?.aborted) return;
+      if (obsolete(signal)) return;
       setError(extractErrorMessage(err));
     } finally {
-      if (!signal?.aborted) {
+      if (!obsolete(signal)) {
         setLoading(false);
       }
     }
   }, []);
 
   useEffect(() => {
-    if (!id) return;
     const controller = new AbortController();
     void loadHistory(id, controller.signal);
     return () => controller.abort();
   }, [id, loadHistory]);
 
-  const latest = history?.revisions[history.revisions.length - 1] ?? null;
-  const isProposer = Boolean(latest && user?.businessId === latest.createdByBusinessId);
-  const canRespond = Boolean(latest && latest.status === 'PENDING' && !isProposer);
-  const canWithdraw = Boolean(latest && latest.status === 'PENDING' && isProposer);
+  const refreshView = useLiveRead(id, h => !history || (demand(h) && h.ids.requirementId === history.requirementId)
+    || (h.type === 'BUSINESS_CHANGED' && [history.supplierBusinessId, history.buyerBusinessId].includes(h.ids.businessId))
+    || h.ids.listingId === history.listingId,
+    (signal, background) => loadHistory(id, signal, background), true, false);
+
+  const latest = history?.revisions.find(revision => revision.id === history.currentOfferId);
+  useEffect(() => {
+    if (!confirmation) return;
+    const permitted = latest && (confirmation.action === 'accept' ? latest.canAccept
+      : confirmation.action === 'reject' ? latest.canReject : latest.canWithdraw);
+    if (!permitted || confirmation.snapshot !== JSON.stringify(latest) || error) setConfirmation(null);
+  }, [latest, confirmation, error]);
+  const canRespond = Boolean(latest?.canAccept || latest?.canCounter || latest?.canReject);
+  const showCounterForm = counterId !== null;
+  const markCounterSaved = useDraftGuard(showCounterForm);
+  const enabledCounter = latest?.canCounter && counterId === latest.reviewToken && !error;
+  const warnAndRefresh = async (err: unknown) => {
+    setConfirmation(null);
+    setNotice(uncertainMutation(err)
+      ? 'Submission not confirmed. Review the latest negotiation before trying again.'
+      : extractErrorMessage(err));
+    await refreshView();
+  };
 
   const handleCounterSubmit = async (values: { quantity: string; pricePerUnit: string }) => {
-    if (!latest) return;
+    if (!latest || !enabledCounter || counterSubmitting) return;
     setCounterSubmitting(true);
-    setCounterError(null);
     setCounterFieldErrors({});
+    setNotice(null);
     setFeedback(null);
+    const routeAtSubmit = window.location.pathname;
     try {
-      const created = await counterOffer(latest.id, values);
-      setShowCounterForm(false);
+      const created = await counterOffer(latest.id, { ...values, reviewToken: latest.reviewToken });
+      if (!currentView() || window.location.pathname !== routeAtSubmit) return;
+      markCounterSaved();
+      setCounterId(null);
       setFeedback('Counteroffer submitted.');
-      navigate(`/offers/${created.id}`, { replace: true });
-      await loadHistory(created.id);
+      navigate(`/offers/${created.id}`, { replace: true, state });
     } catch (err) {
+      if (!currentView()) return;
       setCounterFieldErrors(extractFieldErrors(err));
-      setCounterError(extractErrorMessage(err));
+      await warnAndRefresh(err);
     } finally {
-      setCounterSubmitting(false);
+      if (currentView()) setCounterSubmitting(false);
     }
   };
 
   const executeAction = async () => {
-    if (!latest || !pendingAction) return;
+    if (!latest || !pendingAction || actionLoading || error) return;
+    if (confirmation?.snapshot !== JSON.stringify(latest)) {
+      setConfirmation(null);
+      setNotice('Terms changed. Review the latest revision.');
+      return;
+    }
     setActionLoading(true);
     setError(null);
+    setNotice(null);
     setFeedback(null);
     try {
       if (pendingAction === 'accept') {
-        const deal = await acceptOffer(latest.id);
-        setPendingAction(null);
+        const routeAtSubmit = window.location.pathname;
+        const deal = await acceptOffer(latest.id, latest.reviewToken);
+        if (!currentView() || window.location.pathname !== routeAtSubmit) return;
+        setConfirmation(null);
         navigate(`/deals/${deal.id}`, { replace: true });
         return;
       }
@@ -119,11 +159,10 @@ export function OfferHistoryPage() {
         await withdrawOffer(latest.id);
         setFeedback('Offer withdrawn.');
       }
-      setPendingAction(null);
-      await loadHistory(latest.id);
+      setConfirmation(null);
+      await refreshView();
     } catch (err) {
-      setError(extractErrorMessage(err));
-      setPendingAction(null);
+      await warnAndRefresh(err);
     } finally {
       setActionLoading(false);
     }
@@ -140,12 +179,12 @@ export function OfferHistoryPage() {
         }
         action={
           <div className="flex flex-wrap gap-2">
-            <Link to="/offers">
+            <Link to={{pathname:"/offers", search:state?.returnSearch || ""}}>
               <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>
                 Back to Offers
               </Button>
             </Link>
-            {history && (
+            {history && (latest?.listingDiscoverable || history.supplierBusinessId === user?.businessId) && (
               <Link to={`/listings/${history.listingId}`}>
                 <Button variant="secondary">View listing</Button>
               </Link>
@@ -154,6 +193,7 @@ export function OfferHistoryPage() {
         }
       />
 
+      {notice && <InlineAlert tone="warning">{notice}</InlineAlert>}
       {feedback && <InlineAlert tone="success">{feedback}</InlineAlert>}
 
       {loading && (
@@ -169,7 +209,7 @@ export function OfferHistoryPage() {
           title="Could not update offer"
           action={
             id ? (
-              <Button variant="secondary" onClick={() => void loadHistory(id)}>
+              <Button variant="secondary" onClick={() => void refreshView()}>
                 Retry
               </Button>
             ) : undefined
@@ -223,14 +263,14 @@ export function OfferHistoryPage() {
                         </span>
                       </p>
                       <span className="text-xs text-secondary">
-                        {formatDateTime(rev.createdAt)}
+                        Revision created {formatDateTime(rev.createdAt)}
                       </span>
                     </div>
 
                     {rev.dealId && (
                       <div className="mt-3">
                         <Link to={`/deals/${rev.dealId}`}>
-                          <Button variant="secondary">Open confirmed deal</Button>
+                          <Button variant="secondary">Open deal</Button>
                         </Link>
                       </div>
                     )}
@@ -241,55 +281,49 @@ export function OfferHistoryPage() {
           </Card>
 
           {/* Actions for latest pending offer */}
-          {(canRespond || canWithdraw) && (
+          {(latest.status === 'PENDING' || showCounterForm) && (
             <Card className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-semibold text-ink">
-                  {canRespond ? 'Respond to latest terms' : 'Manage your pending offer'}
-                </h2>
-                <StatusBadge label="PENDING" tone="warning" />
-              </div>
-
-              {canRespond && !showCounterForm && (
+              <h2 className="text-lg font-semibold text-ink">
+                {canRespond ? 'Respond to latest terms' : 'Offer status'}
+              </h2>
+              <DateRange start={latest.availableFrom} end={latest.availableUntil} />
+              {latest.requirementId && <DateRange demand start={latest.requiredFrom} end={latest.requiredBy} />}
+              {latest.canCounter && <p className="text-sm text-secondary">Review the current dates (Asia/Kolkata) before responding.</p>}
+              {showCounterForm && latest.canCounter && !enabledCounter && !error &&
+                <Button variant="secondary" onClick={() => setCounterId(latest.reviewToken)}>Use reviewed dates and keep my counter</Button>}
+              <p>Available: {formatQuantity(latest.availableQuantity, latest.listingUnit)}</p>
+              {latest.reason && <InlineAlert tone="warning">{latest.reason}</InlineAlert>}
+              {!showCounterForm && !error && (
                 <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => setPendingAction('accept')}>Accept offer</Button>
-                  <Button variant="secondary" onClick={() => setShowCounterForm(true)}>
-                    Counteroffer
-                  </Button>
-                  <Button variant="danger" onClick={() => setPendingAction('reject')}>
-                    Reject
-                  </Button>
+                  {latest.canAccept && <Button disabled={actionLoading} onClick={() => setConfirmation({action:'accept',snapshot:JSON.stringify(latest)})}>Accept offer</Button>}
+                  {latest.canCounter && <Button disabled={actionLoading} variant="secondary" onClick={() => setCounterId(latest.reviewToken)}>Counteroffer</Button>}
+                  {latest.canReject && <Button disabled={actionLoading} variant="danger" onClick={() => setConfirmation({action:'reject',snapshot:JSON.stringify(latest)})}>Reject</Button>}
+                  {latest.canWithdraw && <Button disabled={actionLoading} variant="secondary" onClick={() => setConfirmation({action:'withdraw',snapshot:JSON.stringify(latest)})}>Withdraw offer</Button>}
                 </div>
               )}
 
-              {canRespond && showCounterForm && (
+              {showCounterForm && (
                 <div className="border-t border-border-subtle pt-4">
                   <h3 className="mb-3 text-sm font-semibold text-ink">Propose counteroffer terms</h3>
                   <OfferTermsForm
                     unit={history.listingUnit}
+                    disabled={!enabledCounter}
+                    maxQuantity={latest.maxQuantity}
                     initialQuantity={latest.quantity}
                     initialPrice={latest.pricePerUnit}
                     submitLabel="Send counteroffer"
                     isLoading={counterSubmitting}
-                    error={counterError}
+                    error={!enabledCounter ? 'Review the latest revision before proposing new terms.' : undefined}
                     fieldErrors={counterFieldErrors}
                     onSubmit={handleCounterSubmit}
                     onCancel={() => {
-                      setShowCounterForm(false);
-                      setCounterError(null);
-                      setCounterFieldErrors({});
+                      setCounterId(null);
+                                        setCounterFieldErrors({});
                     }}
                   />
                 </div>
               )}
 
-              {canWithdraw && (
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" onClick={() => setPendingAction('withdraw')}>
-                    Withdraw offer
-                  </Button>
-                </div>
-              )}
             </Card>
           )}
         </div>
@@ -321,7 +355,7 @@ export function OfferHistoryPage() {
         destructive={pendingAction === 'reject'}
         isLoading={actionLoading}
         onConfirm={() => void executeAction()}
-        onCancel={() => setPendingAction(null)}
+        onCancel={() => setConfirmation(null)}
       />
     </div>
   );

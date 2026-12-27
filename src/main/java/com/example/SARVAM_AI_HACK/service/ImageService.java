@@ -8,13 +8,20 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class ImageService {
@@ -26,8 +33,11 @@ public class ImageService {
             "image/png", ".png",
             "image/webp", ".webp"
     );
+    private static final Pattern GENERATED_IMAGE = Pattern.compile(
+            "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)(\\.upload)?$");
 
     private final Path storageRoot;
+    private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
 
     public ImageService(@Value("${file.storage.local-root:./storage}") String localRoot) {
         this.storageRoot = Paths.get(localRoot).toAbsolutePath().normalize();
@@ -68,12 +78,30 @@ public class ImageService {
             String fileName = UUID.randomUUID() + extension;
             Path target = directory.resolve(fileName).normalize();
             ensureInsideRoot(target);
-
-            try (InputStream in = file.getInputStream()) {
-                Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+            Path temporary = directory.resolve(fileName + ".upload").normalize();
+            ensureInsideRoot(temporary);
+            String imageKey = "listings/" + fileName;
+            inFlight.add(imageKey);
+            try {
+                try (InputStream in = file.getInputStream()) {
+                    Files.copy(in, temporary, StandardCopyOption.REPLACE_EXISTING);
+                }
+                try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                    channel.force(true);
+                }
+                try {
+                    Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException ignored) {
+                    Files.move(temporary, target);
+                }
+            } catch (IOException ex) {
+                try { Files.deleteIfExists(temporary); } catch (IOException ignored) {}
+                try { Files.deleteIfExists(target); } catch (IOException ignored) {}
+                finally { inFlight.remove(imageKey); }
+                throw ex;
             }
 
-            return new StoredImage("listings/" + fileName, declaredType, file.getSize());
+            return new StoredImage(imageKey, declaredType, file.getSize());
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to store listing image.", ex);
         }
@@ -104,6 +132,41 @@ public class ImageService {
             Files.deleteIfExists(path);
         } catch (Exception ignored) {
             // Best-effort cleanup of replaced or deleted listing images
+        }
+    }
+
+    public void deleteImage(String imageKey) throws IOException {
+        if (imageKey == null || imageKey.isBlank()) return;
+        Files.deleteIfExists(resolveKey(imageKey));
+    }
+
+    public void finishUpload(String imageKey) {
+        if (imageKey != null) inFlight.remove(imageKey);
+    }
+
+    public boolean isUploadInFlight(String imageKey) {
+        return inFlight.contains(imageKey);
+    }
+
+    public java.util.List<String> imageKeysOlderThan(Instant cutoff) {
+        Path directory = storageRoot.resolve("listings");
+        if (!Files.isDirectory(directory)) return java.util.List.of();
+        try (var paths = Files.list(directory)) {
+            return paths.filter(Files::isRegularFile)
+                    .filter(path -> GENERATED_IMAGE.matcher(path.getFileName().toString()).matches())
+                    .filter(path -> {
+                        String key = storageRoot.relativize(path).toString().replace('\\', '/');
+                        String finalKey = key.endsWith(".upload") ? key.substring(0, key.length() - 7) : key;
+                        return !inFlight.contains(finalKey);
+                    })
+                    .filter(path -> {
+                        try { return Files.getLastModifiedTime(path).toInstant().isBefore(cutoff); }
+                        catch (IOException ignored) { return false; }
+                    })
+                    .map(path -> storageRoot.relativize(path).toString().replace('\\', '/'))
+                    .toList();
+        } catch (IOException ex) {
+            return java.util.List.of();
         }
     }
 

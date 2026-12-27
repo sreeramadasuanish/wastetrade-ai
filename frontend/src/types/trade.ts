@@ -6,7 +6,15 @@ import type {
   RequirementStatus,
 } from './api';
 
+export interface Eligibility {
+  window: 'CURRENT' | 'UPCOMING' | 'EXPIRED' | 'UNASSESSED';
+  eligible: boolean;
+  reason: string | null;
+}
+
 export interface ListingRequest {
+  availableFrom?: string | null;
+  availableUntil?: string | null;
   category: MaterialCategory;
   material: string;
   unit: MaterialUnit;
@@ -21,7 +29,13 @@ export interface ListingRequest {
 }
 
 export interface ListingResponse {
+  eligibility: Eligibility;
+  availableFrom?: string | null;
+  availableUntil?: string | null;
+  maxOfferQuantity: string;
+  offerRestriction: string | null;
   id: string;
+  revision: number;
   businessId: string;
   businessName: string;
   createdBy: string;
@@ -38,6 +52,7 @@ export interface ListingResponse {
   latitude: string | null;
   longitude: string | null;
   hasImage: boolean;
+  imageVersion?: string | null;
   imageUrl: string | null;
   status: ListingStatus;
   createdAt: string;
@@ -52,6 +67,9 @@ export interface ImageResponse {
 }
 
 export interface RequirementRequest {
+  requiredFrom?: string | null;
+  requiredBy?: string | null;
+  expectedUpdatedAt?: string;
   category: MaterialCategory;
   material: string;
   unit: MaterialUnit;
@@ -66,6 +84,9 @@ export interface RequirementRequest {
 }
 
 export interface RequirementResponse {
+  eligibility: Eligibility;
+  requiredFrom?: string | null;
+  requiredBy?: string | null;
   id: string;
   businessId: string;
   businessName: string;
@@ -82,6 +103,12 @@ export interface RequirementResponse {
   longitude: string | null;
   description: string | null;
   status: RequirementStatus;
+  outstandingQuantity: string;
+  confirmedQuantity: string;
+  completedQuantity: string;
+  termsLocked: boolean;
+  reviewRequired: boolean;
+  pendingOfferIds: string[];
   createdAt: string;
   updatedAt: string;
 }

@@ -7,6 +7,7 @@ import com.example.SARVAM_AI_HACK.dto.requirement.RequirementResponse;
 import com.example.SARVAM_AI_HACK.security.AuthenticatedUser;
 import com.example.SARVAM_AI_HACK.service.RequirementService;
 import jakarta.validation.Valid;
+import com.example.SARVAM_AI_HACK.service.CalendarActivity;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RequirementController {
 
+    private final CalendarActivity activity;
     private final RequirementService requirementService;
 
     @PostMapping
@@ -32,12 +34,14 @@ public class RequirementController {
     }
 
     @GetMapping
-    public ResponseEntity<PageResponse<RequirementResponse>> getMyRequirements(
+    public ResponseEntity<?> getMyRequirements(
+            @RequestParam(defaultValue = "false") boolean withCalendar,
             @AuthenticationPrincipal AuthenticatedUser principal,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "12") int size
+            @RequestParam(defaultValue = "12") int size,
+            @RequestParam java.util.Map<String,String> filters
     ) {
-        return ResponseEntity.ok(requirementService.getMyRequirements(principal, page, size));
+        return ResponseEntity.ok(activity.attach(requirementService.getMyRequirements(principal, page, size, filters),withCalendar,principal));
     }
 
     @GetMapping("/{id}")

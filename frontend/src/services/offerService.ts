@@ -18,10 +18,11 @@ export async function fetchOffers(
   direction: OfferDirection = 'all',
   page = 0,
   size = 12,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  filters: import('../types/negotiation').TradeFiltersQuery & { status?: string; actionable?: boolean; role?: 'supplier' | 'buyer'; listingId?: string } = {}
 ): Promise<PageResponse<OfferResponse>> {
   const { data } = await apiClient.get<PageResponse<OfferResponse>>('/api/v1/offers', {
-    params: { direction, page, size },
+    params: { direction, page, size, ...filters },
     signal,
   });
   return data;
@@ -48,8 +49,8 @@ export async function counterOffer(
   return data;
 }
 
-export async function acceptOffer(offerId: string): Promise<DealResponse> {
-  const { data } = await apiClient.post<DealResponse>(`/api/v1/offers/${offerId}/accept`);
+export async function acceptOffer(offerId: string, reviewToken: string | null): Promise<DealResponse> {
+  const { data } = await apiClient.post<DealResponse>(`/api/v1/offers/${offerId}/accept`, { reviewToken });
   return data;
 }
 

@@ -30,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -49,7 +50,7 @@ class MatchingServiceTest {
         requirementRepository = mock(RequirementRepository.class);
         listingRepository = mock(ListingRepository.class);
         dealRepository = mock(DealRepository.class);
-        matchingService = new MatchingService(requirementRepository, listingRepository, dealRepository);
+        matchingService = new MatchingService(new MarketCalendar(java.time.Clock.systemUTC(), true), requirementRepository, listingRepository, dealRepository);
 
         buyerBusiness = new Business();
         buyerBusiness.setId(UUID.randomUUID());
@@ -59,6 +60,7 @@ class MatchingServiceTest {
 
         requirement = new BuyerRequirement();
         requirement.setId(UUID.randomUUID());
+        requirement.setStatus(com.example.SARVAM_AI_HACK.entity.RequirementStatus.ACTIVE);
         requirement.setBusiness(buyerBusiness);
         requirement.setCategory(MaterialCategory.METAL);
         requirement.setMaterial("Aluminium Scrap");
@@ -108,6 +110,34 @@ class MatchingServiceTest {
 
         AuthenticatedUser other = new AuthenticatedUser(UUID.randomUUID(), UUID.randomUUID(), "x@y.in", UserRole.USER);
         assertThrows(ForbiddenException.class, () -> matchingService.findMatches(requirement.getId(), other, 0, 12));
+    }
+
+    @Test
+    void countsAllDistinctEligibleListingsAcrossOverlappingRequirementsBeyondFifty() {
+        BuyerRequirement second = new BuyerRequirement();
+        second.setId(UUID.randomUUID());
+        second.setStatus(com.example.SARVAM_AI_HACK.entity.RequirementStatus.ACTIVE);
+        second.setBusiness(buyerBusiness);
+        second.setCategory(MaterialCategory.METAL);
+        second.setMaterial("Aluminium Scrap");
+        second.setUnit(MaterialUnit.KG);
+        second.setQuantity(new BigDecimal("500.000"));
+        second.setMinimumQuality(QualityGrade.B);
+        second.setMinPrice(new BigDecimal("150.00"));
+        second.setMaxPrice(new BigDecimal("200.00"));
+
+        List<WasteListing> candidates = java.util.stream.IntStream.range(0, 101)
+                .mapToObj(i -> makeListing(UUID.randomUUID(), "Aluminium Scrap", MaterialUnit.KG,
+                        "1000.000", "180.00", QualityGrade.A, null, null))
+                .toList();
+        when(requirementRepository.links(anyList())).thenReturn(List.of());
+        when(listingRepository.findByStatusAndBusinessIdNot(ListingStatus.ACTIVE, buyerBusiness.getId()))
+                .thenReturn(candidates);
+        when(dealRepository.sumConfirmedQuantitiesByListingIds(anyList())).thenReturn(List.of());
+
+        long count = matchingService.countDistinctEligibleListings(buyerBusiness.getId(), List.of(requirement, second));
+
+        assertEquals(101L, count, "all 101 candidates should count once across both overlapping requirements");
     }
 
     @Test

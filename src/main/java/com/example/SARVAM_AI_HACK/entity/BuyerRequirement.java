@@ -78,6 +78,9 @@ public class BuyerRequirement {
     @Column(name = "status", nullable = false, length = 20)
     private RequirementStatus status = RequirementStatus.DRAFT;
 
+    private java.time.LocalDate requiredFrom;
+    private java.time.LocalDate requiredBy;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -89,7 +92,7 @@ public class BuyerRequirement {
         if (this.id == null) {
             this.id = UUID.randomUUID();
         }
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         if (this.createdAt == null) {
             this.createdAt = now;
         }
@@ -101,6 +104,6 @@ public class BuyerRequirement {
 
     @PreUpdate
     void onUpdate() {
-        this.updatedAt = Instant.now();
+        this.updatedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 }

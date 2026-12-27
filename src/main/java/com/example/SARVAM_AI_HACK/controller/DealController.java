@@ -2,6 +2,7 @@ package com.example.SARVAM_AI_HACK.controller;
 
 import com.example.SARVAM_AI_HACK.dto.common.PageResponse;
 import com.example.SARVAM_AI_HACK.dto.deal.DealResponse;
+import com.example.SARVAM_AI_HACK.entity.DealStatus;
 import com.example.SARVAM_AI_HACK.security.AuthenticatedUser;
 import com.example.SARVAM_AI_HACK.service.DealService;
 import lombok.RequiredArgsConstructor;
@@ -27,9 +28,12 @@ public class DealController {
     public ResponseEntity<PageResponse<DealResponse>> listDeals(
             @AuthenticationPrincipal AuthenticatedUser principal,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "12") int size
+            @RequestParam(defaultValue = "12") int size,
+            @RequestParam(required = false) DealStatus status,
+            @RequestParam(required = false) String role,
+            @RequestParam java.util.Map<String,String> filters
     ) {
-        return ResponseEntity.ok(dealService.listDeals(principal, page, size));
+        return ResponseEntity.ok(dealService.listDeals(principal, page, size, status, role, filters));
     }
 
     @GetMapping("/{id}")

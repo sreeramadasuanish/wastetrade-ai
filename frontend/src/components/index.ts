@@ -19,7 +19,6 @@ export type { PaginationProps } from './Pagination';
 export { MaterialCard } from './MaterialCard';
 export type { MaterialCardProps } from './MaterialCard';
 export { FilterBar } from './FilterBar';
-export type { FilterBarProps, MarketplaceFilterValues } from './FilterBar';
 export { MatchCard } from './MatchCard';
 export type { MatchCardProps } from './MatchCard';
 export { AiAssistPanel } from './AiAssistPanel';

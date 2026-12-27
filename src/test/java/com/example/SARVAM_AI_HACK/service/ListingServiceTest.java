@@ -43,8 +43,9 @@ class ListingServiceTest {
         imageService = mock(ImageService.class);
         listingService = new ListingService(
                 listingRepository, businessRepository, userRepository,
-                offerRepository, dealRepository, imageService
-        );
+                offerRepository, dealRepository, imageService,
+                mock(com.example.SARVAM_AI_HACK.repository.RequirementRepository.class), new LiveUpdates(false, null),
+                mock(ImageCleanupService.class), new MarketCalendar(java.time.Clock.systemUTC(), true));
 
         business = new Business();
         business.setId(UUID.randomUUID());
@@ -70,7 +71,7 @@ class ListingServiceTest {
                 MaterialCategory.METAL, material, unit,
                 new BigDecimal(qty), new BigDecimal("185.50"), QualityGrade.A,
                 "Clean sorted industrial scrap", "Pune, Maharashtra",
-                null, null, status
+                null, null, status, 0L, null, null
         );
     }
 
@@ -103,11 +104,11 @@ class ListingServiceTest {
         ListingResponse published = listingService.publishListing(draft.id(), owner);
         assertEquals(ListingStatus.ACTIVE, published.status());
 
-        ListingResponse paused = listingService.updateListing(
-                draft.id(), owner, sampleRequest("Aluminium", MaterialUnit.KG, "1000.000", ListingStatus.PAUSED)
-        );
+        ListingResponse paused = listingService.setPaused(draft.id(), owner, true);
         assertEquals(ListingStatus.PAUSED, paused.status());
 
+        assertEquals(ListingStatus.ACTIVE, listingService.setPaused(draft.id(), owner, false).status());
+        assertThrows(ConflictException.class, () -> listingService.setPaused(draft.id(), owner, false));
         ListingResponse closed = listingService.closeListing(draft.id(), owner);
         assertEquals(ListingStatus.CLOSED, closed.status());
     }

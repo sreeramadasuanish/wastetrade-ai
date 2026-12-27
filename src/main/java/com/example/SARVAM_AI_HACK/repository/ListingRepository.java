@@ -38,9 +38,14 @@ public interface ListingRepository extends JpaRepository<WasteListing, UUID>, Jp
             UUID excludedBusinessId
     );
 
+    @EntityGraph(attributePaths = "business")
+    List<WasteListing> findByStatusAndBusinessIdNot(ListingStatus status, UUID excludedBusinessId);
+
     long countByBusinessId(UUID businessId);
 
     long countByBusinessIdAndStatus(UUID businessId, ListingStatus status);
+
+    boolean existsByImageKey(String imageKey);
 
     @EntityGraph(attributePaths = "business")
     List<WasteListing> findByBusinessIdAndStatusIn(UUID businessId, List<ListingStatus> statuses);
@@ -48,4 +53,8 @@ public interface ListingRepository extends JpaRepository<WasteListing, UUID>, Jp
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT l FROM WasteListing l JOIN FETCH l.business WHERE l.id = :id")
     Optional<WasteListing> findByIdForUpdate(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select l from WasteListing l where l.id = :id")
+    Optional<WasteListing> findByIdForImageRead(@Param("id") UUID id);
 }

@@ -11,6 +11,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -25,6 +26,14 @@ import java.util.UUID;
 @Setter
 @NoArgsConstructor
 public class WasteListing {
+
+    @Version
+    @Column(nullable = false)
+    private long revision;
+
+    public BigDecimal availableQuantity(BigDecimal reserved) {
+        return remainingQuantity.subtract(reserved).max(BigDecimal.ZERO);
+    }
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
@@ -77,6 +86,9 @@ public class WasteListing {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private ListingStatus status = ListingStatus.DRAFT;
+
+    private java.time.LocalDate availableFrom;
+    private java.time.LocalDate availableUntil;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

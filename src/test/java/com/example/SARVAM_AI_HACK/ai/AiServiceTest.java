@@ -7,7 +7,6 @@ import com.example.SARVAM_AI_HACK.dto.ai.MatchExplanationRequest;
 import com.example.SARVAM_AI_HACK.dto.ai.TranscriptResponse;
 import com.example.SARVAM_AI_HACK.dto.ai.TranslateRequest;
 import com.example.SARVAM_AI_HACK.dto.ai.TranslateResponse;
-import com.example.SARVAM_AI_HACK.dto.common.PageResponse;
 import com.example.SARVAM_AI_HACK.dto.marketplace.ListingSummary;
 import com.example.SARVAM_AI_HACK.dto.match.MatchResponse;
 import com.example.SARVAM_AI_HACK.entity.MaterialCategory;
@@ -150,25 +149,32 @@ class AiServiceTest {
         AuthenticatedUser principal = new AuthenticatedUser(UUID.randomUUID(), UUID.randomUUID(), "b@co.in", UserRole.USER);
 
         ListingSummary summary = new ListingSummary(
+                new com.example.SARVAM_AI_HACK.dto.common.Eligibility("CURRENT", true, null),
                 listingId, UUID.randomUUID(), "EcoMetals", MaterialCategory.METAL,
                 "Aluminium Scrap", MaterialUnit.KG, "800.000", "180.00", QualityGrade.A,
-                "Pune", false, null, Instant.now(), Instant.now()
+                "Pune", false, null, null, null, null, Instant.now(), Instant.now(), com.example.SARVAM_AI_HACK.entity.ListingStatus.ACTIVE
         );
         MatchResponse match = new MatchResponse(
                 summary, 95, null, false,
-                List.of(new MatchResponse.ScoreFactor("distance", "Distance", 0, 5, false, "Distance unknown"))
+                List.of(new MatchResponse.ScoreFactor("distance", "Distance", 0, 5, false, "Distance unknown")), null, null, null, null
         );
-        when(matchingService.findMatches(reqId, principal, 0, MatchingService.MAX_PAGE_SIZE))
-                .thenReturn(new PageResponse<>(List.of(match), 0, 50, 1));
+        UUID missing = UUID.randomUUID();
+        when(matchingService.findPair(reqId, listingId, principal)).thenReturn(match);
+        when(matchingService.findPair(reqId, missing, principal)).thenThrow(new ResourceNotFoundException("Missing match"));
         when(sarvamClient.completeChat(anyString(), anyString(), anyInt()))
                 .thenReturn("This listing scores 95/100 because material, quantity, quality, and price align. Distance is unknown.");
 
         ExplanationResponse res = aiService.explainMatch(new MatchExplanationRequest(reqId, listingId), principal);
         assertEquals(95, res.score());
         assertTrue(res.explanation().contains("95/100"));
+        assertFalse(res.explanation().contains("price align"));
+        when(matchingService.findPair(reqId, listingId, principal)).thenReturn(match,
+                new MatchResponse(summary, 95, null, false, match.factors(), "Changed", null, null, Instant.now()));
+        assertThrows(com.example.SARVAM_AI_HACK.exception.ConflictException.class,
+                () -> aiService.explainMatch(new MatchExplanationRequest(reqId, listingId), principal));
 
         assertThrows(ResourceNotFoundException.class,
-                () -> aiService.explainMatch(new MatchExplanationRequest(reqId, UUID.randomUUID()), principal));
+                () -> aiService.explainMatch(new MatchExplanationRequest(reqId, missing), principal));
     }
 
     @Test

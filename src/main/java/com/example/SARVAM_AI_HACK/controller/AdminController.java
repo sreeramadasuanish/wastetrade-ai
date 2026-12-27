@@ -9,6 +9,7 @@ import com.example.SARVAM_AI_HACK.dto.user.UserResponse;
 import com.example.SARVAM_AI_HACK.security.AuthenticatedUser;
 import com.example.SARVAM_AI_HACK.service.AdminService;
 import jakarta.validation.Valid;
+import com.example.SARVAM_AI_HACK.service.CalendarActivity;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -28,6 +29,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AdminController {
 
+    private final CalendarActivity activity;
     private final AdminService adminService;
 
     @GetMapping("/users")
@@ -67,9 +69,10 @@ public class AdminController {
     }
 
     @GetMapping("/stats")
-    public ResponseEntity<PlatformStats> getPlatformStats(
+    public ResponseEntity<?> getPlatformStats(
+            @RequestParam(defaultValue = "false") boolean withCalendar,
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
-        return ResponseEntity.ok(adminService.getPlatformStats(principal));
+        return ResponseEntity.ok(activity.attach(adminService.getPlatformStats(principal),withCalendar,principal));
     }
 }

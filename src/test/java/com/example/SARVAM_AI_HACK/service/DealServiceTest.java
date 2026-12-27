@@ -49,7 +49,8 @@ class DealServiceTest {
     void setUp() {
         dealRepository = mock(DealRepository.class);
         listingRepository = mock(ListingRepository.class);
-        dealService = new DealService(dealRepository, listingRepository);
+        dealService = new DealService(dealRepository, listingRepository,
+                mock(com.example.SARVAM_AI_HACK.repository.RequirementRepository.class), new LiveUpdates(false, null), new MarketCalendar(java.time.Clock.systemUTC(),true));
 
         supplierBiz = new Business();
         supplierBiz.setId(UUID.randomUUID());
@@ -88,6 +89,8 @@ class DealServiceTest {
         deal.setUpdatedAt(Instant.now());
 
         when(dealRepository.findDetailedById(deal.getId())).thenReturn(Optional.of(deal));
+        when(dealRepository.findTradeRef(any())).thenReturn(Optional.of(
+                new com.example.SARVAM_AI_HACK.repository.TradeRef(listing.getId(), null)));
         when(listingRepository.findByIdForUpdate(listing.getId())).thenReturn(Optional.of(listing));
         when(dealRepository.save(any(Deal.class))).thenAnswer(inv -> inv.getArgument(0));
         when(listingRepository.save(any(WasteListing.class))).thenAnswer(inv -> inv.getArgument(0));

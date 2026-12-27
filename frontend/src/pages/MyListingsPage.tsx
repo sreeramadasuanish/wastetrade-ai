@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead } from '../services/live';
+import { useAuth } from '../context/AuthContext';
+import { useCallback, useState } from 'react';
+import { FilterBar, useInventoryQuery } from '../components/FilterBar';
 import { Link } from 'react-router-dom';
 import { Plus, Loader2 } from 'lucide-react';
 import {
@@ -18,7 +22,7 @@ import {
   deleteListingDraft,
   fetchMyListings,
   publishListing,
-  updateListing,
+  changePublication,
 } from '../services/listingService';
 import type { ListingStatus, PageResponse } from '../types/api';
 import type { ListingResponse } from '../types/trade';
@@ -38,53 +42,56 @@ type PendingAction =
   | { type: 'delete'; listing: ListingResponse };
 
 export function MyListingsPage() {
+  const {query, page, setPage} = useInventoryQuery();
+  const { user } = useAuth();
   const [data, setData] = useState<PageResponse<ListingResponse> | null>(null);
-  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
-  const loadListings = useCallback(async (targetPage: number) => {
-    setLoading(true);
+  const loadListings = useCallback(async (targetPage: number, signal?: AbortSignal, background = false) => {
+    if (!background) setLoading(true);
     setError(null);
     try {
-      const response = await fetchMyListings(targetPage, 12);
+      const response = await fetchMyListings(targetPage, 12, undefined, signal, query);
+      if (obsolete(signal)) return;
+      const lastPage = Math.max(0, Math.ceil(response.totalElements / response.size) - 1);
+      if (targetPage > lastPage) {
+        if (!background) setData(null);
+        setPage(lastPage, true);
+        return;
+      }
+      setPendingAction(current => {
+        if (!current) return null;
+        const next = response.items.find(row => row.id === current.listing.id);
+        return JSON.stringify(next) === JSON.stringify(current.listing) ? current : null;
+      });
       setData(response);
     } catch (err) {
+      if (obsolete(signal)) return;
+      if (!background) setData(null);
       setError(extractErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!obsolete(signal)) setLoading(false);
     }
-  }, []);
+  }, [query, setPage]);
 
-  useEffect(() => {
-    void loadListings(page);
-  }, [loadListings, page]);
+  const refreshView = useLiveRead(query, h => h.ids.businessId === user?.businessId && ['LISTING_CHANGED','DRAFT_CHANGED','BUSINESS_CHANGED'].includes(h.type),
+    (signal, background) => loadListings(page, signal, background));
 
   const handleTogglePause = async (listing: ListingResponse) => {
-    const nextStatus: ListingStatus = listing.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
+    const action = listing.status === 'ACTIVE' ? 'pause' : 'resume';
     setActionBusyId(listing.id);
     setError(null);
     setFeedback(null);
     try {
-      await updateListing(listing.id, {
-        category: listing.category,
-        material: listing.material,
-        unit: listing.unit,
-        quantity: listing.remainingQuantity,
-        pricePerUnit: listing.pricePerUnit,
-        quality: listing.quality,
-        description: listing.description,
-        location: listing.location,
-        latitude: listing.latitude,
-        longitude: listing.longitude,
-        status: nextStatus,
-      });
-      setFeedback(nextStatus === 'PAUSED' ? 'Listing paused.' : 'Listing resumed.');
-      await loadListings(page);
+      await changePublication(listing.id, action);
+      setFeedback(action === 'pause' ? 'Listing paused.' : 'Listing resumed.');
+      await refreshView();
     } catch (err) {
+      await refreshView();
       setError(extractErrorMessage(err));
     } finally {
       setActionBusyId(null);
@@ -109,10 +116,11 @@ export function MyListingsPage() {
         setFeedback('Draft listing deleted.');
       }
       setPendingAction(null);
-      await loadListings(page);
+      await refreshView();
     } catch (err) {
-      setError(extractErrorMessage(err));
       setPendingAction(null);
+      await refreshView();
+      setError(extractErrorMessage(err));
     } finally {
       setActionBusyId(null);
     }
@@ -122,7 +130,7 @@ export function MyListingsPage() {
     <div className="space-y-6">
       <PageHeader
         title="My Listings"
-        description="Manage your draft, active, paused, and closed material supply listings."
+        description="Manage published stock, drafts and listing history."
         action={
           <Link to="/listings/new">
             <Button icon={<Plus className="h-4 w-4" />}>Create listing</Button>
@@ -130,12 +138,13 @@ export function MyListingsPage() {
         }
       />
 
+      <FilterBar kind="listing" />
       {feedback && <InlineAlert tone="success">{feedback}</InlineAlert>}
       {error && (
         <InlineAlert
           tone="error"
           action={
-            <Button variant="secondary" onClick={() => void loadListings(page)}>
+            <Button variant="secondary" onClick={() => void refreshView()}>
               Retry
             </Button>
           }
@@ -153,10 +162,8 @@ export function MyListingsPage() {
 
       {!loading && data && data.items.length === 0 && (
         <Card className="flex flex-col items-start gap-3 py-10">
-          <h2 className="text-lg font-semibold text-ink">No listings yet</h2>
-          <p className="text-sm text-secondary">
-            Create your first material listing to prepare inventory for buyers.
-          </p>
+          <h2 className="text-lg font-semibold text-ink">No listings in this view</h2>
+          <p className="text-sm text-secondary">Adjust filters or choose All to review your listings.</p>
           <Link to="/listings/new">
             <Button icon={<Plus className="h-4 w-4" />}>Create listing</Button>
           </Link>
@@ -172,7 +179,7 @@ export function MyListingsPage() {
                   listingId={listing.id}
                   hasImage={listing.hasImage}
                   alt={listing.material}
-                  version={listing.updatedAt}
+                  version={listing.imageVersion ?? listing.updatedAt}
                 />
                 <div className="flex flex-1 flex-col gap-3 p-4">
                   <div className="flex items-start justify-between gap-2">
@@ -184,20 +191,29 @@ export function MyListingsPage() {
                         {listing.material}
                       </h2>
                     </div>
-                    <StatusBadge label={listing.status} tone={statusTone[listing.status]} />
+                    <StatusBadge label={listing.status === 'ACTIVE' ? 'Published' : listing.status} tone={statusTone[listing.status]} />
                   </div>
 
                   <p className="truncate text-sm text-secondary">{listing.location}</p>
+                  <DateRange eligibility={listing.eligibility} start={listing.availableFrom} end={listing.availableUntil} />
 
                   <div className="flex items-baseline justify-between gap-2 border-t border-border-subtle pt-3 text-sm">
                     <span className="font-medium text-ink">
-                      {formatQuantity(listing.availableQuantity, listing.unit)}
+                      {Number(listing.remainingQuantity) === 0 ? 'Exhausted'
+                        : Number(listing.availableQuantity) === 0 ? 'Fully reserved'
+                        : listing.eligibility.eligible ? 'Available now' : 'Unavailable for purchase'}
                     </span>
                     <span className="font-semibold text-forest">
                       {formatInr(listing.pricePerUnit)} / {listing.unit}
                     </span>
                   </div>
 
+                  <p className="text-sm text-secondary">
+                    Remaining {formatQuantity(listing.remainingQuantity, listing.unit)} · Reserved {formatQuantity(listing.reservedQuantity, listing.unit)} · Available (unreserved) {formatQuantity(listing.availableQuantity, listing.unit)}
+                  </p>
+                  {listing.status === 'DRAFT' && Number(listing.remainingQuantity) === 0 && (
+                    <p className="text-xs text-secondary">Add stock before publishing.</p>
+                  )}
                   <div className="mt-auto flex flex-wrap gap-2 pt-2">
                     <Link to={`/listings/${listing.id}`}>
                       <Button variant="secondary">View</Button>
@@ -211,7 +227,7 @@ export function MyListingsPage() {
                       <>
                         <Button
                           onClick={() => setPendingAction({ type: 'publish', listing })}
-                          disabled={actionBusyId === listing.id}
+                          disabled={actionBusyId === listing.id || Number(listing.remainingQuantity) === 0}
                         >
                           Publish
                         </Button>
@@ -288,3 +304,4 @@ export function MyListingsPage() {
     </div>
   );
 }
+import { DateRange } from '../components/BusinessDates';

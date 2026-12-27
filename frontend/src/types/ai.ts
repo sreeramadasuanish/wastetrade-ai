@@ -52,6 +52,7 @@ export interface ExplanationResponse {
   listingId: string;
   score: number;
   explanation: string;
+  match: import('./matching').MatchResponse;
 }
 
 export const MAYURA_LANGUAGES = [

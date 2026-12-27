@@ -66,9 +66,8 @@ class OfferServiceTest {
         requirementRepository = mock(RequirementRepository.class);
         userRepository = mock(UserRepository.class);
         dealRepository = mock(DealRepository.class);
-        offerService = new OfferService(
-                offerRepository, listingRepository, requirementRepository, userRepository, dealRepository
-        );
+        offerService = new OfferService(new MarketCalendar(java.time.Clock.systemUTC(), true),
+                offerRepository, listingRepository, requirementRepository, userRepository, dealRepository, new LiveUpdates(false, null));
 
         supplierBiz = new Business();
         supplierBiz.setId(UUID.randomUUID());
@@ -103,6 +102,8 @@ class OfferServiceTest {
         listing.setQuality(QualityGrade.A);
         listing.setStatus(ListingStatus.ACTIVE);
 
+        when(offerRepository.findTradeRef(any())).thenReturn(Optional.of(
+                new com.example.SARVAM_AI_HACK.repository.TradeRef(listing.getId(), null)));
         when(listingRepository.findByIdForUpdate(listing.getId())).thenReturn(Optional.of(listing));
         when(userRepository.findById(buyerUser.getId())).thenReturn(Optional.of(buyerUser));
         when(userRepository.findById(supplierUser.getId())).thenReturn(Optional.of(supplierUser));
@@ -165,11 +166,11 @@ class OfferServiceTest {
 
         // Proposer cannot counter own offer
         assertThrows(ForbiddenException.class, () -> offerService.counterOffer(
-                root.getId(), buyerPrincipal, new CounterRequest(new BigDecimal("400"), new BigDecimal("172"))
+                root.getId(), buyerPrincipal, new CounterRequest(new BigDecimal("400"), new BigDecimal("172"), OfferResponse.token(root))
         ));
 
         OfferResponse counter = offerService.counterOffer(
-                root.getId(), supplierPrincipal, new CounterRequest(new BigDecimal("400.000"), new BigDecimal("178.00"))
+                root.getId(), supplierPrincipal, new CounterRequest(new BigDecimal("400.000"), new BigDecimal("178.00"), OfferResponse.token(root))
         );
         assertEquals(OfferStatus.SUPERSEDED, root.getStatus());
         assertEquals(OfferStatus.PENDING, counter.status());
@@ -199,18 +200,18 @@ class OfferServiceTest {
 
         // Insufficient available stock (500 already reserved out of 1000 => only 500 available)
         when(dealRepository.sumConfirmedQuantityByListingId(listing.getId())).thenReturn(new BigDecimal("500.000"));
-        assertThrows(ConflictException.class, () -> offerService.acceptOffer(offer.getId(), supplierPrincipal));
+        assertThrows(ConflictException.class, () -> offerService.acceptOffer(offer.getId(), supplierPrincipal, OfferResponse.token(offer)));
 
         // Enough stock => creates CONFIRMED deal & reserves 600
         when(dealRepository.sumConfirmedQuantityByListingId(listing.getId())).thenReturn(new BigDecimal("200.000"));
-        DealResponse deal = offerService.acceptOffer(offer.getId(), supplierPrincipal);
+        DealResponse deal = offerService.acceptOffer(offer.getId(), supplierPrincipal, OfferResponse.token(offer));
         assertEquals(OfferStatus.ACCEPTED, offer.getStatus());
         assertEquals(DealStatus.CONFIRMED, deal.status());
         assertEquals("800.000", deal.reservedQuantity());
         assertEquals("200.000", deal.availableQuantity());
 
         // Repeated acceptance rejected
-        assertThrows(ConflictException.class, () -> offerService.acceptOffer(offer.getId(), supplierPrincipal));
+        assertThrows(ConflictException.class, () -> offerService.acceptOffer(offer.getId(), supplierPrincipal, OfferResponse.token(offer)));
     }
 
     @Test

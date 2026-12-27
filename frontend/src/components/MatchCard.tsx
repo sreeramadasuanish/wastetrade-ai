@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Building2, ChevronDown, ChevronUp, MapPin, Sparkles } from 'lucide-react';
 import { Button } from './Button';
@@ -14,6 +14,7 @@ import { formatInr, formatQuantity } from '../utils/format';
 export interface MatchCardProps {
   match: MatchResponse;
   requirementId?: string;
+  requirementVersion?: string;
 }
 
 function getScoreTone(score: number): BadgeTone {
@@ -22,28 +23,48 @@ function getScoreTone(score: number): BadgeTone {
   return 'neutral';
 }
 
-export function MatchCard({ match, requirementId }: MatchCardProps) {
+export function MatchCard({ match, requirementId, requirementVersion }: MatchCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [explaining, setExplaining] = useState(false);
   const [explanation, setExplanation] = useState<string | null>(null);
   const [explainError, setExplainError] = useState<string | null>(null);
   const { listing, score, distanceKm, distanceKnown, factors } = match;
+  const listingPath = `/listings/${listing.id}`;
+  const requirementQuery = requirementId ? `requirementId=${encodeURIComponent(requirementId)}` : '';
   const outsideBudget = factors.some(
     (f) => f.key === 'price' && f.detail.toLowerCase().includes('outside budget')
   );
 
+  const request = useRef<AbortController | null>(null);
+  const explanationKey = JSON.stringify([requirementId, requirementVersion, match]);
+  useEffect(() => {
+    setExplanation(null);
+    setExplainError(null);
+    setExplaining(false);
+    return () => request.current?.abort();
+  }, [explanationKey]);
+
   const handleExplain = async () => {
     if (!requirementId) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setExplaining(true);
+    setExplanation(null);
     setExplainError(null);
     setExpanded(true);
     try {
-      const result = await explainMatch({ requirementId, listingId: listing.id });
+      const result = await explainMatch({ requirementId, listingId: listing.id }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (result.requirementId !== requirementId || result.listingId !== listing.id || result.score !== score || JSON.stringify(result.match) !== JSON.stringify(match)) {
+        setExplainError('The match changed. Refresh matches before requesting another explanation.');
+        return;
+      }
       setExplanation(result.explanation);
     } catch (err) {
-      setExplainError(extractErrorMessage(err));
+      if (!controller.signal.aborted) setExplainError(extractErrorMessage(err));
     } finally {
-      setExplaining(false);
+      if (!controller.signal.aborted) setExplaining(false);
     }
   };
 
@@ -55,7 +76,7 @@ export function MatchCard({ match, requirementId }: MatchCardProps) {
             listingId={listing.id}
             hasImage={listing.hasImage}
             alt={listing.material}
-            version={listing.updatedAt}
+            version={listing.imageVersion ?? listing.updatedAt}
             className="sm:h-full sm:aspect-auto"
           />
         </div>
@@ -67,6 +88,9 @@ export function MatchCard({ match, requirementId }: MatchCardProps) {
                 {listing.category} · Grade {listing.quality}
               </p>
               <h2 className="mt-0.5 text-lg font-semibold text-ink">{listing.material}</h2>
+              {match.dateFact && <p className="text-sm text-forest">{match.dateFact}</p>}
+              <DateRange demand start={match.requiredFrom} end={match.requiredBy} />
+              <DateRange start={listing.availableFrom} end={listing.availableUntil} />
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -134,15 +158,11 @@ export function MatchCard({ match, requirementId }: MatchCardProps) {
                   View supplier
                 </Button>
               </Link>
-              <Link to={`/listings/${listing.id}`}>
+              <Link to={requirementQuery ? `${listingPath}?${requirementQuery}` : listingPath}>
                 <Button variant="secondary">View listing</Button>
               </Link>
               <Link
-                to={
-                  requirementId
-                    ? `/listings/${listing.id}?offer=1&requirementId=${encodeURIComponent(requirementId)}`
-                    : `/listings/${listing.id}?offer=1`
-                }
+                to={requirementQuery ? `${listingPath}?offer=1&${requirementQuery}` : `${listingPath}?offer=1`}
               >
                 <Button>Express interest</Button>
               </Link>
@@ -187,3 +207,4 @@ export function MatchCard({ match, requirementId }: MatchCardProps) {
     </Card>
   );
 }
+import { DateRange } from '../components/BusinessDates';

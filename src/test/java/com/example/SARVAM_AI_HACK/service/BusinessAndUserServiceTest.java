@@ -29,7 +29,7 @@ class BusinessAndUserServiceTest {
     @Test
     void updateCurrentUserUpdatesName() {
         UserRepository userRepository = mock(UserRepository.class);
-        UserService userService = new UserService(userRepository);
+        UserService userService = new UserService(userRepository, new LiveUpdates(false, null));
 
         Business business = new Business();
         business.setId(UUID.randomUUID());
@@ -56,7 +56,7 @@ class BusinessAndUserServiceTest {
     @Test
     void updateBusinessEnforcesMembershipAndSavesDetails() {
         BusinessRepository businessRepository = mock(BusinessRepository.class);
-        BusinessService businessService = new BusinessService(businessRepository);
+        BusinessService businessService = new BusinessService(businessRepository, new LiveUpdates(false, null));
 
         UUID ownBusinessId = UUID.randomUUID();
         UUID otherBusinessId = UUID.randomUUID();

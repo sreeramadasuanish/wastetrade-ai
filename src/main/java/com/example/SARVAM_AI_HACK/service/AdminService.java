@@ -41,6 +41,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Slf4j
 public class AdminService {
+    private final MarketCalendar calendar;
 
     public static final int DEFAULT_PAGE_SIZE = 15;
     public static final int MAX_PAGE_SIZE = 50;
@@ -50,6 +51,7 @@ public class AdminService {
     private final ListingRepository listingRepository;
     private final RequirementRepository requirementRepository;
     private final DealRepository dealRepository;
+    private final LiveUpdates live;
 
     @Transactional(readOnly = true)
     public PageResponse<UserResponse> listUsers(AuthenticatedUser principal, int page, int size) {
@@ -79,6 +81,7 @@ public class AdminService {
 
         user.setStatus(request.status());
         user = userRepository.save(user);
+        live.user(user);
         log.info("Admin {} updated user {} status to {}", principal.id(), user.getId(), user.getStatus());
         return UserResponse.from(user);
     }
@@ -95,7 +98,7 @@ public class AdminService {
         Map<UUID, BigDecimal> reservedByListing = loadReservedQuantities(result.getContent());
         return PageResponse.from(
                 result,
-                listing -> ListingResponse.from(
+                listing -> ListingResponse.from(calendar.day(), 
                         listing,
                         reservedByListing.getOrDefault(listing.getId(), BigDecimal.ZERO)
                 )
@@ -116,12 +119,15 @@ public class AdminService {
             throw new ConflictException("This listing has already been removed.");
         }
 
+        // A closed listing may never have been published. Keep its identifier private.
+        live.listing(listing, listing.getStatus() == ListingStatus.DRAFT || listing.getStatus() == ListingStatus.CLOSED);
         listing.setStatus(ListingStatus.REMOVED);
         listing = listingRepository.save(listing);
+        listingRepository.flush();
         BigDecimal reserved = dealRepository.sumConfirmedQuantityByListingId(listing.getId());
         log.info("Admin {} removed listing {} (reasonLength={})",
                 principal.id(), listing.getId(), request.reason().trim().length());
-        return ListingResponse.from(listing, reserved);
+        return ListingResponse.from(calendar.day(), listing, reserved);
     }
 
     @Transactional(readOnly = true)

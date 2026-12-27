@@ -4,6 +4,7 @@ import com.example.SARVAM_AI_HACK.dto.common.PageResponse;
 import com.example.SARVAM_AI_HACK.dto.marketplace.ListingSummary;
 import com.example.SARVAM_AI_HACK.dto.match.MatchResponse;
 import com.example.SARVAM_AI_HACK.dto.match.MatchResponse.ScoreFactor;
+import com.example.SARVAM_AI_HACK.dto.match.DistinctMatchResponse;
 import com.example.SARVAM_AI_HACK.entity.Business;
 import com.example.SARVAM_AI_HACK.entity.BuyerRequirement;
 import com.example.SARVAM_AI_HACK.entity.ListingStatus;
@@ -19,19 +20,26 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.example.SARVAM_AI_HACK.dto.common.Eligibility;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
+import com.example.SARVAM_AI_HACK.entity.RequirementStatus;
+import com.example.SARVAM_AI_HACK.exception.ConflictException;
+import org.springframework.transaction.annotation.Isolation;
 import java.util.List;
 import java.util.Locale;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class MatchingService {
+    private final MarketCalendar calendar;
 
     public static final int DEFAULT_PAGE_SIZE = 12;
     public static final int MAX_PAGE_SIZE = 50;
@@ -56,18 +64,19 @@ public class MatchingService {
     private final ListingRepository listingRepository;
     private final DealRepository dealRepository;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<MatchResponse> findMatches(
             UUID requirementId,
             AuthenticatedUser principal,
             int page,
             int size
     ) {
-        BuyerRequirement requirement = requirementRepository.findWithBusinessById(requirementId)
-                .orElseThrow(() -> new ResourceNotFoundException("Requirement not found."));
-
-        if (!requirement.getBusiness().getId().equals(principal.businessId())) {
-            throw new ForbiddenException("You do not have permission to view matches for this requirement.");
+        BuyerRequirement requirement = activeRequirement(requirementId, principal);
+        var demand = RequirementDemand.load(requirementRepository, requirement);
+        int safePage = Math.max(0, page);
+        int safeSize = clampSize(size);
+        if (demand.review() || demand.outstanding().signum() == 0) {
+            return new PageResponse<>(List.of(), safePage, safeSize, 0);
         }
 
         List<WasteListing> candidates = listingRepository.findByStatusAndCategoryAndBusinessIdNot(
@@ -76,45 +85,11 @@ public class MatchingService {
                 requirement.getBusiness().getId()
         );
 
-        Map<UUID, BigDecimal> reservedByListing = loadReservedQuantities(candidates);
-        String normalizedReqMaterial = normalizeMaterial(requirement.getMaterial());
-        Coords reqCoords = resolveCoords(
-                requirement.getLatitude(),
-                requirement.getLongitude(),
-                requirement.getBusiness()
-        );
-
+        var reservations = ListingAvailability.reservations(dealRepository, candidates);
         List<ScoredMatch> scored = new ArrayList<>();
         for (WasteListing listing : candidates) {
-            if (!normalizeMaterial(listing.getMaterial()).equals(normalizedReqMaterial)) {
-                continue;
-            }
-            if (!areUnitsCompatible(listing.getUnit(), requirement.getUnit())) {
-                continue;
-            }
-            if (!listing.getQuality().meetsMinimum(requirement.getMinimumQuality())) {
-                continue;
-            }
-
-            BigDecimal reserved = reservedByListing.getOrDefault(listing.getId(), BigDecimal.ZERO);
-            BigDecimal available = listing.getRemainingQuantity()
-                    .subtract(reserved)
-                    .max(BigDecimal.ZERO);
-
-            BigDecimal availableInReqUnit = convertQuantity(available, listing.getUnit(), requirement.getUnit());
-            if (availableInReqUnit.compareTo(requirement.getQuantity()) < 0) {
-                continue;
-            }
-
-            BigDecimal priceInReqUnit = convertUnitPrice(listing.getPricePerUnit(), listing.getUnit(), requirement.getUnit());
-            Coords listingCoords = resolveCoords(
-                    listing.getLatitude(),
-                    listing.getLongitude(),
-                    listing.getBusiness()
-            );
-
-            MatchResponse match = scoreListing(listing, reserved, requirement, priceInReqUnit, reqCoords, listingCoords);
-            scored.add(new ScoredMatch(match, priceInReqUnit, listing.getId()));
+            var match = evaluate(requirement, demand, listing, reservations.getOrDefault(listing.getId(), BigDecimal.ZERO));
+            if (match != null) scored.add(match);
         }
 
         scored.sort(
@@ -123,10 +98,8 @@ public class MatchingService {
                         .thenComparing(ScoredMatch::listingId)
         );
 
-        int safePage = Math.max(0, page);
-        int safeSize = clampSize(size);
         int total = scored.size();
-        int fromIndex = Math.min(safePage * safeSize, total);
+        int fromIndex = (int) Math.min((long) safePage * safeSize, total);
         int toIndex = Math.min(fromIndex + safeSize, total);
 
         List<MatchResponse> items = scored.subList(fromIndex, toIndex).stream()
@@ -134,6 +107,125 @@ public class MatchingService {
                 .toList();
 
         return new PageResponse<>(items, safePage, safeSize, total);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public long countDistinctEligibleListings(UUID businessId, List<BuyerRequirement> requirements) {
+        return eligibleListingIds(businessId, requirements).size();
+    }
+
+    Set<UUID> eligibleListingIds(UUID businessId, List<BuyerRequirement> requirements) {
+        if (requirements.isEmpty()) return Set.of();
+        var links = requirementRepository.links(requirements.stream().map(BuyerRequirement::getId).toList());
+        Map<UUID, List<RequirementRepository.Link>> linksByRequirement = links.stream()
+                .collect(java.util.stream.Collectors.groupingBy(RequirementRepository.Link::getRequirementId));
+        return eligibleListingIds(businessId, requirements, linksByRequirement);
+    }
+
+    Set<UUID> eligibleListingIds(UUID businessId, List<BuyerRequirement> requirements,
+                                  Map<UUID, List<RequirementRepository.Link>> linksByRequirement) {
+        List<WasteListing> candidates = listingRepository.findByStatusAndBusinessIdNot(ListingStatus.ACTIVE, businessId);
+        if (candidates.isEmpty()) return Set.of();
+        var reservations = ListingAvailability.reservations(dealRepository, candidates);
+        Set<UUID> eligibleIds = new HashSet<>();
+        for (BuyerRequirement requirement : requirements) {
+            var demand = RequirementDemand.calculate(requirement,
+                    linksByRequirement.getOrDefault(requirement.getId(), List.of()));
+            for (WasteListing listing : candidates) {
+                if (isEligible(requirement, demand, listing,
+                        reservations.getOrDefault(listing.getId(), BigDecimal.ZERO))) {
+                    eligibleIds.add(listing.getId());
+                }
+            }
+        }
+        return eligibleIds;
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<DistinctMatchResponse> findDistinctMatches(AuthenticatedUser principal, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = clampSize(size);
+        List<BuyerRequirement> requirements = requirementRepository.findByBusinessIdAndStatus(
+                principal.businessId(), RequirementStatus.ACTIVE);
+        if (requirements.isEmpty()) return new PageResponse<>(List.of(), safePage, safeSize, 0);
+
+        var links = requirementRepository.links(requirements.stream().map(BuyerRequirement::getId).toList());
+        Map<UUID, List<RequirementRepository.Link>> linksByRequirement = links.stream()
+                .collect(java.util.stream.Collectors.groupingBy(RequirementRepository.Link::getRequirementId));
+        List<WasteListing> candidates = listingRepository.findByStatusAndBusinessIdNot(
+                ListingStatus.ACTIVE, principal.businessId());
+        if (candidates.isEmpty()) return new PageResponse<>(List.of(), safePage, safeSize, 0);
+        var reservations = ListingAvailability.reservations(dealRepository, candidates);
+        Map<UUID, DistinctScoredMatch> bestByListing = new HashMap<>();
+        for (BuyerRequirement requirement : requirements) {
+            var demand = RequirementDemand.calculate(requirement,
+                    linksByRequirement.getOrDefault(requirement.getId(), List.of()));
+            for (WasteListing listing : candidates) {
+                ScoredMatch scored = evaluate(requirement, demand, listing,
+                        reservations.getOrDefault(listing.getId(), BigDecimal.ZERO));
+                if (scored == null) continue;
+                var candidate = new DistinctScoredMatch(requirement.getId(), requirement.getMaterial(), scored);
+                bestByListing.merge(listing.getId(), candidate,
+                        (left, right) -> DISTINCT_ORDER.compare(left, right) <= 0 ? left : right);
+            }
+        }
+        List<DistinctScoredMatch> ranked = bestByListing.values().stream().sorted(DISTINCT_ORDER).toList();
+        int fromIndex = (int) Math.min((long) safePage * safeSize, ranked.size());
+        int toIndex = Math.min(fromIndex + safeSize, ranked.size());
+        List<DistinctMatchResponse> items = ranked.subList(fromIndex, toIndex).stream()
+                .map(row -> new DistinctMatchResponse(row.requirementId(), row.requirementMaterial(),
+                        row.scored().response())).toList();
+        return new PageResponse<>(items, safePage, safeSize, ranked.size());
+    }
+
+    private static final Comparator<DistinctScoredMatch> DISTINCT_ORDER =
+            Comparator.comparingInt((DistinctScoredMatch row) -> row.scored().response().score()).reversed()
+                    .thenComparing(row -> row.scored().comparableUnitPrice())
+                    .thenComparing(row -> row.scored().listingId())
+                    .thenComparing(DistinctScoredMatch::requirementId);
+
+    private BuyerRequirement activeRequirement(UUID id, AuthenticatedUser principal) {
+        var r = requirementRepository.findWithBusinessById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Requirement not found."));
+        if (!r.getBusiness().getId().equals(principal.businessId())) {
+            throw new ForbiddenException("You do not have permission to view matches for this requirement.");
+        }
+        if (r.getStatus() != RequirementStatus.ACTIVE) {
+            throw new ConflictException("Only active requirements can receive matches.");
+        }
+        return r;
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public MatchResponse findPair(UUID requirementId, UUID listingId, AuthenticatedUser principal) {
+        var r = activeRequirement(requirementId, principal);
+        var listing = listingRepository.findById(listingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Listing not found."));
+        var match = evaluate(r, RequirementDemand.load(requirementRepository, r), listing,
+                dealRepository.sumConfirmedQuantityByListingId(listingId));
+        if (match == null) throw new ResourceNotFoundException("Eligible match not found for this requirement and listing.");
+        return match.response();
+    }
+
+    private ScoredMatch evaluate(BuyerRequirement r, RequirementDemand demand, WasteListing listing, BigDecimal reserved) {
+        if (!isEligible(r, demand, listing, reserved)) return null;
+        BigDecimal price = convertUnitPrice(listing.getPricePerUnit(), listing.getUnit(), r.getUnit());
+        MatchResponse response = scoreListing(listing, reserved, r, price,
+                resolveCoords(r.getLatitude(), r.getLongitude(), r.getBusiness()),
+                resolveCoords(listing.getLatitude(), listing.getLongitude(), listing.getBusiness()));
+        return new ScoredMatch(response, price, listing.getId());
+    }
+
+    private boolean isEligible(BuyerRequirement requirement, RequirementDemand demand,
+                               WasteListing listing, BigDecimal reserved) {
+        // A shared current day proves inclusive overlap.
+        var today = calendar.day();
+        if (!Eligibility.supply(listing, listing.availableQuantity(reserved), today).eligible()
+                || !Eligibility.demand(requirement, demand.outstanding(), demand.review(), today).eligible()
+                || listing.getBusiness().getId().equals(requirement.getBusiness().getId())
+                || demand.pending().containsKey(listing.getId()) || !demand.eligible(requirement, listing)) return false;
+        BigDecimal stock = convertQuantity(listing.availableQuantity(reserved), listing.getUnit(), requirement.getUnit());
+        return stock.compareTo(demand.outstanding()) >= 0;
     }
 
     private MatchResponse scoreListing(
@@ -251,8 +343,10 @@ public class MatchingService {
                 .divide(BigDecimal.valueOf(denominator), 0, RoundingMode.HALF_UP)
                 .intValue();
 
-        ListingSummary summary = ListingSummary.from(listing, reserved);
-        return new MatchResponse(summary, normalizedScore, distanceKmStr, distanceKnown, factors);
+        ListingSummary summary = ListingSummary.from(calendar.day(), listing, reserved);
+        return new MatchResponse(summary, normalizedScore, distanceKmStr, distanceKnown, factors,
+                calendar.enabled() ? "Supply and demand both include " + calendar.day() + " (Asia/Kolkata)." : null,
+                requirement.getRequiredFrom(), requirement.getRequiredBy(), requirement.getUpdatedAt());
     }
 
     static String normalizeMaterial(String material) {
@@ -281,7 +375,7 @@ public class MatchingService {
             return qty.multiply(KG_PER_TONNE);
         }
         if (from == MaterialUnit.KG && to == MaterialUnit.TONNE) {
-            return qty.divide(KG_PER_TONNE, 6, RoundingMode.HALF_UP);
+            return qty.movePointLeft(3);
         }
         throw new IllegalArgumentException("Incompatible units: " + from + " to " + to);
     }
@@ -320,19 +414,6 @@ public class MatchingService {
         return null;
     }
 
-    private Map<UUID, BigDecimal> loadReservedQuantities(List<WasteListing> listings) {
-        if (listings.isEmpty()) {
-            return Map.of();
-        }
-        List<UUID> ids = listings.stream().map(WasteListing::getId).toList();
-        List<DealRepository.ListingReservation> rows = dealRepository.sumConfirmedQuantitiesByListingIds(ids);
-        Map<UUID, BigDecimal> map = new HashMap<>(rows.size());
-        for (DealRepository.ListingReservation row : rows) {
-            map.put(row.getListingId(), row.getReservedQuantity());
-        }
-        return map;
-    }
-
     private int clampSize(int size) {
         if (size <= 0) {
             return DEFAULT_PAGE_SIZE;
@@ -344,5 +425,8 @@ public class MatchingService {
     }
 
     private record ScoredMatch(MatchResponse response, BigDecimal comparableUnitPrice, UUID listingId) {
+    }
+
+    private record DistinctScoredMatch(UUID requirementId, String requirementMaterial, ScoredMatch scored) {
     }
 }

@@ -21,10 +21,12 @@ public record DashboardResponse(
     public record SupplierSummary(
             long totalListings,
             long activeListings,
+            long ownerActiveListings,
             List<UnitQuantity> availableQuantityByUnit,
             long receivedPendingOffers,
             long confirmedDeals,
             long completedDeals,
+            long cancelledDeals,
             List<ListingSummary> recentListings,
             List<OfferResponse> recentPendingOffers,
             List<DealResponse> recentActiveDeals
@@ -37,6 +39,7 @@ public record DashboardResponse(
             long receivedPendingOffers,
             long confirmedDeals,
             long completedDeals,
+            long cancelledDeals,
             List<RequirementResponse> recentRequirements,
             List<OfferResponse> recentPendingOffers,
             List<DealResponse> recentActiveDeals

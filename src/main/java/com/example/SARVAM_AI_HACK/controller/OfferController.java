@@ -44,9 +44,14 @@ public class OfferController {
             @AuthenticationPrincipal AuthenticatedUser principal,
             @RequestParam(defaultValue = "all") String direction,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "12") int size
+            @RequestParam(defaultValue = "12") int size,
+            @RequestParam(defaultValue = "false") boolean actionable,
+            @RequestParam(defaultValue = "all") String role,
+            @RequestParam(required = false) UUID listingId,
+            @RequestParam(required = false) com.example.SARVAM_AI_HACK.entity.OfferStatus status,
+            @RequestParam java.util.Map<String,String> filters
     ) {
-        return ResponseEntity.ok(offerService.listOffers(principal, direction, page, size));
+        return ResponseEntity.ok(offerService.listOffers(principal, direction, page, size, actionable, role, listingId, status, filters));
     }
 
     @GetMapping("/{id}")
@@ -67,13 +72,16 @@ public class OfferController {
                 .body(offerService.counterOffer(id, principal, request));
     }
 
+    public record Review(String reviewToken) {}
+
     @PostMapping("/{id}/accept")
     public ResponseEntity<DealResponse> acceptOffer(
+            @RequestBody(required = false) Review review,
             @PathVariable UUID id,
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(offerService.acceptOffer(id, principal));
+                .body(offerService.acceptOffer(id, principal, review == null ? null : review.reviewToken()));
     }
 
     @PostMapping("/{id}/reject")

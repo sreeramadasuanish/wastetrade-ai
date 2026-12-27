@@ -1,13 +1,11 @@
 package com.example.SARVAM_AI_HACK.service;
 
-import com.example.SARVAM_AI_HACK.dto.common.PageResponse;
 import com.example.SARVAM_AI_HACK.dto.dashboard.DashboardResponse;
 import com.example.SARVAM_AI_HACK.dto.dashboard.DashboardResponse.BuyerSummary;
 import com.example.SARVAM_AI_HACK.dto.dashboard.DashboardResponse.SupplierSummary;
 import com.example.SARVAM_AI_HACK.dto.dashboard.DashboardResponse.UnitQuantity;
 import com.example.SARVAM_AI_HACK.dto.deal.DealResponse;
 import com.example.SARVAM_AI_HACK.dto.marketplace.ListingSummary;
-import com.example.SARVAM_AI_HACK.dto.match.MatchResponse;
 import com.example.SARVAM_AI_HACK.dto.offer.OfferResponse;
 import com.example.SARVAM_AI_HACK.dto.requirement.RequirementResponse;
 import com.example.SARVAM_AI_HACK.entity.BuyerRequirement;
@@ -19,7 +17,6 @@ import com.example.SARVAM_AI_HACK.entity.RequirementStatus;
 import com.example.SARVAM_AI_HACK.entity.WasteListing;
 import com.example.SARVAM_AI_HACK.repository.DealRepository;
 import com.example.SARVAM_AI_HACK.repository.ListingRepository;
-import com.example.SARVAM_AI_HACK.repository.OfferRepository;
 import com.example.SARVAM_AI_HACK.repository.RequirementRepository;
 import com.example.SARVAM_AI_HACK.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +24,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -34,25 +32,24 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class DashboardService {
+    private final MarketCalendar calendar;
 
     private static final int RECENT_LIMIT = 5;
 
     private final ListingRepository listingRepository;
     private final RequirementRepository requirementRepository;
-    private final OfferRepository offerRepository;
+    private final OfferService offerService;
     private final DealRepository dealRepository;
     private final MatchingService matchingService;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public DashboardResponse getDashboard(AuthenticatedUser principal) {
         UUID businessId = principal.businessId();
         Pageable recentPage = PageRequest.of(0, RECENT_LIMIT, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.asc("id")));
@@ -77,10 +74,9 @@ public class DashboardService {
         Map<MaterialUnit, BigDecimal> totalsByUnit = new EnumMap<>(MaterialUnit.class);
         for (WasteListing listing : activeListingRows) {
             BigDecimal reserved = activeReserved.getOrDefault(listing.getId(), BigDecimal.ZERO);
-            BigDecimal available = listing.getRemainingQuantity()
-                    .subtract(reserved)
-                    .max(BigDecimal.ZERO);
-            totalsByUnit.merge(listing.getUnit(), available, BigDecimal::add);
+            BigDecimal available = listing.availableQuantity(reserved);
+            if (com.example.SARVAM_AI_HACK.dto.common.Eligibility.supply(listing, available, calendar.day()).eligible())
+                totalsByUnit.merge(listing.getUnit(), available, BigDecimal::add);
         }
 
         List<UnitQuantity> availableByUnit = new ArrayList<>();
@@ -91,26 +87,23 @@ public class DashboardService {
             }
         }
 
-        long receivedPendingOffers = offerRepository.countReceivedPendingForSupplier(businessId);
+        var pending = offerService.actionable(businessId, "received", "supplier", null, recentOfferDealPage);
+        long receivedPendingOffers = pending.totalElements();
         long confirmedDeals = dealRepository.countForSupplierByStatus(businessId, DealStatus.CONFIRMED);
         long completedDeals = dealRepository.countForSupplierByStatus(businessId, DealStatus.COMPLETED);
 
         List<WasteListing> recentListingRows = listingRepository.findByBusinessId(businessId, recentPage).getContent();
         Map<UUID, BigDecimal> recentReserved = loadReservedQuantities(recentListingRows);
         List<ListingSummary> recentListings = recentListingRows.stream()
-                .map(l -> ListingSummary.from(l, recentReserved.getOrDefault(l.getId(), BigDecimal.ZERO)))
+                .map(l -> ListingSummary.from(calendar.day(), l, recentReserved.getOrDefault(l.getId(), BigDecimal.ZERO)))
                 .toList();
 
-        List<OfferResponse> recentPendingOffers = offerRepository
-                .findRecentReceivedPendingForSupplier(businessId, recentOfferDealPage)
-                .stream()
-                .map(o -> OfferResponse.from(o, null))
-                .toList();
+        List<OfferResponse> recentPendingOffers = pending.items();
 
         List<Deal> recentDealRows = dealRepository.findRecentConfirmedForSupplier(businessId, recentOfferDealPage);
         Map<UUID, BigDecimal> dealListingReserved = loadReservedQuantitiesForDeals(recentDealRows);
         List<DealResponse> recentActiveDeals = recentDealRows.stream()
-                .map(d -> DealResponse.from(
+                .map(d -> DealResponse.from(calendar.day(),
                         d,
                         dealListingReserved.getOrDefault(d.getOffer().getListing().getId(), BigDecimal.ZERO)
                 ))
@@ -119,10 +112,12 @@ public class DashboardService {
         return new SupplierSummary(
                 totalListings,
                 activeListings,
+                listingRepository.count(new InventoryQuery(Map.of("view","active"), InventoryQuery.Kind.LISTING, calendar).filter(businessId)),
                 availableByUnit,
                 receivedPendingOffers,
                 confirmedDeals,
                 completedDeals,
+                dealRepository.countForSupplierByStatus(businessId, DealStatus.CANCELLED),
                 recentListings,
                 recentPendingOffers,
                 recentActiveDeals
@@ -135,49 +130,29 @@ public class DashboardService {
             Pageable recentPage,
             Pageable recentOfferDealPage
     ) {
-        long activeRequirementsCount = requirementRepository.countByBusinessIdAndStatus(
-                businessId,
-                RequirementStatus.ACTIVE
-        );
+        long activeRequirementsCount = requirementRepository.count(
+                new InventoryQuery(Map.of("view","active"), InventoryQuery.Kind.REQUIREMENT, calendar).filter(businessId));
 
         List<BuyerRequirement> activeRequirements = requirementRepository.findByBusinessIdAndStatus(
                 businessId,
                 RequirementStatus.ACTIVE
         );
-        Set<UUID> distinctListingIds = new HashSet<>();
-        for (BuyerRequirement requirement : activeRequirements) {
-            PageResponse<MatchResponse> matches = matchingService.findMatches(
-                    requirement.getId(),
-                    principal,
-                    0,
-                    MatchingService.MAX_PAGE_SIZE
-            );
-            for (MatchResponse match : matches.items()) {
-                distinctListingIds.add(match.listing().id());
-            }
-        }
+        long distinctEligibleMatches = matchingService.countDistinctEligibleListings(businessId, activeRequirements);
 
-        long receivedPendingOffers = offerRepository.countReceivedPendingForBuyer(businessId);
+        var pending = offerService.actionable(businessId, "received", "buyer", null, recentOfferDealPage);
+        long receivedPendingOffers = pending.totalElements();
         long confirmedDeals = dealRepository.countForBuyerByStatus(businessId, DealStatus.CONFIRMED);
         long completedDeals = dealRepository.countForBuyerByStatus(businessId, DealStatus.COMPLETED);
 
-        List<RequirementResponse> recentRequirements = requirementRepository
-                .findByBusinessId(businessId, recentPage)
-                .getContent()
-                .stream()
-                .map(RequirementResponse::from)
-                .toList();
+        List<RequirementResponse> recentRequirements = RequirementDemand.responses(calendar.day(), requirementRepository,
+                requirementRepository.findByBusinessId(businessId, recentPage).getContent());
 
-        List<OfferResponse> recentPendingOffers = offerRepository
-                .findRecentReceivedPendingForBuyer(businessId, recentOfferDealPage)
-                .stream()
-                .map(o -> OfferResponse.from(o, null))
-                .toList();
+        List<OfferResponse> recentPendingOffers = pending.items();
 
         List<Deal> recentDealRows = dealRepository.findRecentConfirmedForBuyer(businessId, recentOfferDealPage);
         Map<UUID, BigDecimal> dealListingReserved = loadReservedQuantitiesForDeals(recentDealRows);
         List<DealResponse> recentActiveDeals = recentDealRows.stream()
-                .map(d -> DealResponse.from(
+                .map(d -> DealResponse.from(calendar.day(),
                         d,
                         dealListingReserved.getOrDefault(d.getOffer().getListing().getId(), BigDecimal.ZERO)
                 ))
@@ -185,10 +160,11 @@ public class DashboardService {
 
         return new BuyerSummary(
                 activeRequirementsCount,
-                distinctListingIds.size(),
+                distinctEligibleMatches,
                 receivedPendingOffers,
                 confirmedDeals,
                 completedDeals,
+                dealRepository.countForBuyerByStatus(businessId, DealStatus.CANCELLED),
                 recentRequirements,
                 recentPendingOffers,
                 recentActiveDeals

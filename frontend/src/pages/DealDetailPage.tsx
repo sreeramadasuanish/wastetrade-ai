@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { obsolete } from '../services/readQueue';
+import { useLiveRead } from '../services/live';
+import { useCallback, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import {
   Button,
@@ -10,7 +12,7 @@ import {
   StatusBadge,
   type BadgeTone,
 } from '../components';
-import { extractErrorMessage } from '../services/api';
+import { extractErrorMessage, uncertainMutation } from '../services/api';
 import { cancelDeal, completeDeal, fetchDeal } from '../services/dealService';
 import type { DealStatus } from '../types/api';
 import type { DealResponse } from '../types/negotiation';
@@ -26,6 +28,12 @@ type DealAction = 'complete' | 'cancel' | null;
 
 export function DealDetailPage() {
   const { id } = useParams<{ id: string }>();
+  return id ? <Trade key={id} id={id} /> : null;
+}
+
+function Trade({ id }: {id: string}) {
+  const {state} = useLocation();
+  const [notice, setNotice] = useState<string | null>(null);
   const [deal, setDeal] = useState<DealResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -33,31 +41,33 @@ export function DealDetailPage() {
   const [pendingAction, setPendingAction] = useState<DealAction>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
-  const loadDeal = useCallback(async (dealId: string, signal?: AbortSignal) => {
-    setLoading(true);
+  const loadDeal = useCallback(async (dealId: string, signal?: AbortSignal, background = false) => {
+    if (!background) setLoading(true);
     setError(null);
     try {
       const data = await fetchDeal(dealId, signal);
-      setDeal(data);
+      if (!obsolete(signal)) {
+        if (data.status !== 'CONFIRMED') setPendingAction(null);
+        setDeal(data);
+      }
     } catch (err) {
-      if (signal?.aborted) return;
+      if (obsolete(signal)) return;
       setError(extractErrorMessage(err));
     } finally {
-      if (!signal?.aborted) {
+      if (!obsolete(signal)) {
         setLoading(false);
       }
     }
   }, []);
 
-  useEffect(() => {
-    if (!id) return;
-    const controller = new AbortController();
-    void loadDeal(id, controller.signal);
-    return () => controller.abort();
-  }, [id, loadDeal]);
+  const refreshView = useLiveRead(id, h => h.ids.dealId === id ||
+    (h.type === 'LISTING_CHANGED' && h.ids.listingId === deal?.listingId) ||
+    (h.type === 'BUSINESS_CHANGED' && [deal?.supplierBusinessId, deal?.buyerBusinessId].includes(h.ids.businessId)),
+    (signal, background) => loadDeal(id, signal, background));
 
   const executeAction = async () => {
-    if (!deal || !pendingAction) return;
+    if (!deal || !pendingAction || actionBusy || error || deal.status !== 'CONFIRMED') return;
+    setNotice(null);
     setActionBusy(true);
     setError(null);
     setFeedback(null);
@@ -74,8 +84,11 @@ export function DealDetailPage() {
           : 'Deal cancelled and reserved stock released.'
       );
     } catch (err) {
-      setError(extractErrorMessage(err));
       setPendingAction(null);
+      setNotice(uncertainMutation(err)
+        ? 'Submission not confirmed. Review current deal status before taking another action.'
+        : extractErrorMessage(err));
+      await refreshView();
     } finally {
       setActionBusy(false);
     }
@@ -88,7 +101,7 @@ export function DealDetailPage() {
         description={deal ? `${deal.buyerBusinessName} ↔ ${deal.supplierBusinessName}` : undefined}
         action={
           <div className="flex flex-wrap gap-2">
-            <Link to="/deals">
+            <Link to={{pathname:"/deals", search:state?.returnSearch || ""}}>
               <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>
                 Back to Deals
               </Button>
@@ -102,6 +115,7 @@ export function DealDetailPage() {
         }
       />
 
+      {notice && <InlineAlert tone="warning">{notice}</InlineAlert>}
       {feedback && <InlineAlert tone="success">{feedback}</InlineAlert>}
 
       {loading && (
@@ -117,7 +131,7 @@ export function DealDetailPage() {
           title="Could not update deal"
           action={
             id ? (
-              <Button variant="secondary" onClick={() => void loadDeal(id)}>
+              <Button variant="secondary" onClick={() => void refreshView()}>
                 Retry
               </Button>
             ) : undefined
@@ -193,12 +207,12 @@ export function DealDetailPage() {
                 <dd className="mt-1 text-ink">{formatDateTime(deal.createdAt)}</dd>
               </div>
               <div>
-                <dt className="text-secondary">Last updated</dt>
+                <dt className="text-secondary">{deal.status==='CANCELLED'?'Cancelled at':deal.status==='COMPLETED'?'Completed at':'Last updated'}</dt>
                 <dd className="mt-1 text-ink">{formatDateTime(deal.updatedAt)}</dd>
               </div>
             </dl>
 
-            {deal.status === 'CONFIRMED' && (
+            {!error && deal.status === 'CONFIRMED' && (
               <div className="flex flex-wrap gap-2 border-t border-border-subtle pt-4">
                 <Button onClick={() => setPendingAction('complete')}>Mark completed</Button>
                 <Button variant="danger" onClick={() => setPendingAction('cancel')}>
@@ -230,11 +244,11 @@ export function DealDetailPage() {
                 </dd>
               </div>
             </dl>
-            <Link to={`/listings/${deal.listingId}`} className="block">
+            {deal.listingDiscoverable && <Link to={`/listings/${deal.listingId}`} className="block">
               <Button variant="secondary" className="w-full">
                 View listing
               </Button>
-            </Link>
+            </Link>}
           </Card>
         </div>
       )}
