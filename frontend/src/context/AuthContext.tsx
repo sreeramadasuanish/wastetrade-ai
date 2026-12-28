@@ -1,4 +1,4 @@
-import { calendarEnabled } from '../services/calendarActivity';
+import { evaluation } from '../services/evaluation';
 import {
   createContext,
   useCallback,
@@ -15,12 +15,13 @@ import {
   setUnauthorizedHandler,
 } from '../services/api';
 import { obsolete, readQueue } from '../services/readQueue';
-import { startLive, observe, evaluating } from '../services/live';
+import { startLive, observe } from '../services/live';
 import { loginAccount, logoutAccount } from '../services/authService';
 import { fetchCurrentUser } from '../services/userService';
 import type { LoginRequest, UserResponse } from '../types/auth';
 
 interface AuthContextValue {
+  features: ReturnType<typeof evaluation>;
   user: UserResponse | null;
   isAuthenticated: boolean;
   isLoading: boolean;
@@ -33,6 +34,8 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [features,setFeatures] = useState(()=>evaluation());
+  const {live,calendar} = features;
   const [user, setUser] = useState<UserResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(getStoredToken()));
 
@@ -54,8 +57,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     }
     try {
-      const current = await fetchCurrentUser();
+      const {user:current,features:settings} = await fetchCurrentUser();
       if (token !== getStoredToken()) return null;
+      setFeatures(settings);
       setUser(current);
       return current;
     } catch {
@@ -76,14 +80,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userId = user?.id;
   const businessId = user?.businessId;
   useEffect(() => {
-    if (!evaluating || !user) { setReadyFor(undefined); return; }
+    if (!live || !user) { setReadyFor(undefined); setStale(false); return; }
     setStale(false);
-    const stop = startLive(user, clearSession, setStale, () => setReadyFor(user.id));
+    const stop = startLive(user, calendar, clearSession, setStale, () => setReadyFor(user.id));
     const session = readQueue(async signal => {
       const token = getStoredToken();
       if (!token) return;
       try {
-        const current = await fetchCurrentUser(signal);
+        const {user:current} = await fetchCurrentUser(signal);
         if (!obsolete(signal) && token === getStoredToken()) {
           setUser(previous => JSON.stringify(previous) === JSON.stringify(current) ? previous : current);
         }
@@ -94,13 +98,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     onProfileRevisionChanged(session.invalidate);
     const off = observe((h, scheduled) => {
       // Multi-query views receive profile revisions on their regular REST reads.
-      if (scheduled && (calendarEnabled || ['/admin', '/matches'].includes(location.pathname))) return;
+      if (scheduled && (calendar || ['/admin', '/matches'].includes(location.pathname))) return;
       if (!h || h.ids.userId === userId || (h.type === 'BUSINESS_CHANGED' && h.ids.businessId === businessId)) {
         session.invalidate();
       }
     });
     return () => { onProfileRevisionChanged(); stop?.(); off(); session.dispose(); };
-  }, [userId, businessId, clearSession]);
+  }, [userId, businessId, live, calendar, clearSession]);
 
   useEffect(() => {
     function changed(event: StorageEvent) {
@@ -116,6 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (credentials: LoginRequest): Promise<UserResponse> => {
     const session = await loginAccount(credentials);
     setStoredToken(session.accessToken);
+    setFeatures(session.features);
     setUser(session.user);
     return session.user;
   }, []);
@@ -136,6 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
+        features,
         isAuthenticated: Boolean(user),
         isLoading,
         login,
@@ -147,7 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {user && stale && <div role="status" className="fixed bottom-4 left-4 z-50 rounded bg-ink px-3 py-2 text-sm text-white">
         Reconnecting. Displayed data may be out of date.
       </div>}
-      {evaluating && user && user.id !== readyFor ? <p role="status">Connecting…</p> : children}
+      {live && user && user.id !== readyFor ? <p role="status">Connecting…</p> : children}
     </AuthContext.Provider>
   );
 }

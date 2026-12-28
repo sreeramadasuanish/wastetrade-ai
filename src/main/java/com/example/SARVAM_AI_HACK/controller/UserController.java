@@ -19,13 +19,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class UserController {
 
+    private final SessionSettings settings;
     private final UserService userService;
 
     @GetMapping("/me")
     public ResponseEntity<UserResponse> getCurrentUser(
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
-        return ResponseEntity.ok(userService.getCurrentUser(principal));
+        return settings.response(userService.getCurrentUser(principal));
     }
 
     @PutMapping("/me")

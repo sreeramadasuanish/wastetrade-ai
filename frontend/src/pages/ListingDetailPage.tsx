@@ -1,10 +1,12 @@
+import { ItemNotes, CompanyName } from '../components/InventorySummary';
+import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
 import { useCurrentView } from '../services/viewLifecycle';
 import { useCallback, useState } from 'react';
 import { isAxiosError } from 'axios';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Building2, Loader2, MapPin, Pencil } from 'lucide-react';
+import { ArrowLeft, Loader2, MapPin, Pencil } from 'lucide-react';
 import {
   Button,
   Card,
@@ -69,7 +71,7 @@ function ListingDetail({ id }: { id: string }) {
     }
   }, [id, requirementId]);
 
-  const refreshView = useLiveRead([id, requirementId], h => h.ids.listingId === id || h.ids.requirementId === requirementId || (h.type === 'BUSINESS_CHANGED' && h.ids.businessId === listing?.businessId),
+  const refreshView = useLiveRead([id, requirementId], h => h.ids.listingId === id || (!!requirementId && h.ids.requirementId === requirementId) || (h.type === 'BUSINESS_CHANGED' && h.ids.businessId === listing?.businessId),
     (signal, background) => loadListing(signal, background));
 
   const unavailable = error === 'This listing is no longer available.';
@@ -79,7 +81,7 @@ function ListingDetail({ id }: { id: string }) {
   const backPath = isOwner ? '/listings' : '/marketplace';
   const backLabel = isOwner ? 'Back to My Listings' : 'Back to Marketplace';
 
-  const handleOfferSubmit = async (values: { quantity: string; pricePerUnit: string }) => {
+  const handleOfferSubmit = async (values: { quantity: string; pricePerUnit: string }, markSaved: (path:string) => void) => {
     if (!listing || !canMakeOffer || uncertain || offerSubmitting) return;
     setAttemptedTerms({ ...values, unit: listing.unit });
     setOfferSubmitting(true);
@@ -94,7 +96,9 @@ function ListingDetail({ id }: { id: string }) {
         pricePerUnit: values.pricePerUnit,
       });
       if (!currentView() || window.location.pathname + window.location.search !== routeAtSubmit) return;
-      navigate(`/offers/${created.id}`);
+      const destination = `/offers/${created.id}`;
+      markSaved(destination);
+      navigate(destination);
     } catch (err) {
       if (!currentView()) return;
       setOfferFieldErrors(extractFieldErrors(err));
@@ -125,18 +129,12 @@ function ListingDetail({ id }: { id: string }) {
         }
         action={
           <div className="flex flex-wrap gap-2">
-            <Link to={backPath}>
-              <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>
-                {backLabel}
-              </Button>
-            </Link>
+            <ActionLink to={backPath}><ArrowLeft size={16} aria-hidden/>{backLabel}</ActionLink>
             {!error && isOwner &&
               listing &&
               listing.status !== 'CLOSED' &&
               listing.status !== 'REMOVED' && (
-                <Link to={`/listings/${listing.id}/edit`}>
-                  <Button icon={<Pencil className="h-4 w-4" />}>Edit listing</Button>
-                </Link>
+                <ActionLink variant="primary" to={'/listings/'+listing.id+'/edit'}><Pencil size={16} aria-hidden/>Edit listing</ActionLink>
               )}
           </div>
         }
@@ -176,7 +174,7 @@ function ListingDetail({ id }: { id: string }) {
 
       {!loading && listing && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <div hidden={unavailable} className="space-y-6 lg:col-span-2">
+          <div hidden={unavailable} className="min-w-0 space-y-6 lg:col-span-2">
             <Card padded={false} className="overflow-hidden">
               <ListingImage
                 listingId={listing.id}
@@ -187,14 +185,12 @@ function ListingDetail({ id }: { id: string }) {
             </Card>
 
             <Card className="space-y-3">
-              <h2 className="text-lg font-semibold text-ink">Description</h2>
-              <p className="whitespace-pre-line text-sm leading-relaxed text-ink">
-                {listing.description}
-              </p>
+              <h2 className="text-lg font-semibold text-ink">Notes</h2>
+              {!unavailable && <ItemNotes item={listing} detail/>}
             </Card>
           </div>
 
-          <div className="space-y-6">
+          <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
             <div hidden={unavailable} className="space-y-6">
             <Card className="space-y-4">
               <div className="flex items-center justify-between gap-2">
@@ -257,16 +253,8 @@ function ListingDetail({ id }: { id: string }) {
             </Card>
 
             <Card className="space-y-3">
-              <div className="flex items-center gap-2 text-ink">
-                <Building2 className="h-4 w-4 text-forest" aria-hidden="true" />
-                <h2 className="text-base font-semibold">Supplier</h2>
-              </div>
-              <p className="text-sm font-medium text-ink">{listing.businessName}</p>
-              <Link to={`/businesses/${listing.businessId}`} className="block">
-                <Button variant="secondary" className="w-full">
-                  View supplier
-                </Button>
-              </Link>
+              <CompanyName name={listing.businessName}/>
+              <ActionLink to={'/businesses/'+listing.businessId} className="w-full">View supplier</ActionLink>
               {listing.status === 'ACTIVE' && Number(listing.availableQuantity) === 0 && (
                 <InlineAlert tone="warning">
                   {Number(listing.remainingQuantity) === 0
@@ -291,6 +279,9 @@ function ListingDetail({ id }: { id: string }) {
                   Propose your quantity and unit price in INR.
                 </p>
                 <OfferTermsForm
+                  assistant={{source:{listingId:listing.id,requirementId}, version:JSON.stringify([listing.revision,listing.linkedVersion,
+                    listing.availableQuantity,listing.maxOfferQuantity,listing.pricePerUnit,listing.offerRestriction]),
+                    canCheckBudget:Boolean(requirementId),refresh:refreshView}}
                   unit={listing.unit}
                   disabled={uncertain || !canMakeOffer}
                   maxQuantity={listing.maxOfferQuantity}

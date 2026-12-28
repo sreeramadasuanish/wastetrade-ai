@@ -51,7 +51,7 @@ export function HomePage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {workflows.map(({ to, title, description, icon: Icon }) => (
-          <Link key={to} to={to} className="group block rounded-[12px] focus-visible:outline-none">
+          <Link key={to} to={to} className="group block rounded-[12px]">
             <Card className="flex h-full flex-col gap-3 transition-colors group-hover:border-emerald/50">
               <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-mint text-forest">
                 <Icon className="h-5 w-5" aria-hidden="true" />

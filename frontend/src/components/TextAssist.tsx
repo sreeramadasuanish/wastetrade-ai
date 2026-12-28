@@ -1,0 +1,210 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { startRecording } from '../services/recording';
+import { Languages, Mic, Square, Upload } from 'lucide-react';
+import { useDecision } from '../context/DecisionDialog';
+import { LanguageSelect, useReading } from '../context/ReadingContext';
+import { transcribeAudio, translateText } from '../services/aiService';
+import { getStoredToken, extractErrorMessage } from '../services/api';
+import { claimMedia, ownsMedia, releaseMedia } from '../services/mediaOwner';
+import { translateNote } from '../services/readingService';
+import { MAYURA_LANGUAGES } from '../types/ai';
+import { Button } from './Button';
+import { fieldInputClass } from './FormField';
+import { NotePlayback, originalLanguage } from './ReadingControls';
+
+export type TextPreview={kind:'transcript'|'translation';text:string;language:string};
+export type PreviewProps={
+  preview?:TextPreview;
+  setPreview:(next?:TextPreview)=>void;
+  onBusy:(busy:boolean)=>void;
+};
+const maxBytes=5*1024*1024;
+const supported=(lang:string)=>MAYURA_LANGUAGES.some(l=>l.code===lang);
+
+export function TextAssist({value,change,draft=false,disabled=false,preview,setPreview,onBusy}:PreviewProps & {
+  value:string;change:(next:string)=>void;draft?:boolean;disabled?:boolean;
+}) {
+  const {language,descriptions,choose}=useReading();
+  const ask=useDecision();
+  const [seconds,setSeconds]=useState(0);
+  const [correction,setCorrection]=useState(false);
+  const [spoken,setSpoken]=useState('unknown');
+  const [from,setFrom]=useState('');
+  const [to,setTo]=useState('');
+
+  const [busy,setBusy]=useState('');
+  const [error,setError]=useState('');
+  const source=from || originalLanguage(value);
+  const target=to || language || (source==='en-IN'?'hi-IN':'en-IN');
+  const ambiguous=!from && /\p{Script=Devanagari}/u.test(value);
+  const applied=useRef('');
+  const limit=draft?2000:4000;
+  const transLimit=draft?1000:4000;
+  const task=useRef<AbortController|null>(null);
+  const recorder=useRef<(()=>File|undefined)|null>(null);
+  const input=useRef<HTMLInputElement>(null);
+  const timer=useRef<number|undefined>(undefined);
+  const result=useRef<HTMLTextAreaElement>(null);
+  const active=useRef(false);
+  const snapshot=useRef(value);
+  const interrupt=useRef(()=>{
+    task.current?.abort();
+    task.current=null;
+    clearTimeout(timer.current);
+    recorder.current=null;
+    setBusy('');
+  }).current;
+
+  function cancel() {
+    releaseMedia(interrupt);
+    interrupt();
+  }
+  useLayoutEffect(()=>{
+    active.current=true;
+    return ()=>{active.current=false;cancel();};
+  },[]);
+  useLayoutEffect(()=>{
+    if(value!==applied.current && snapshot.current!==value)setFrom('');
+    snapshot.current=value;
+    setSpoken('unknown');setCorrection(false);
+    setError('');
+    cancel();
+  },[value,disabled]);
+  useEffect(()=>{onBusy(!!busy);return ()=>onBusy(false);},[busy,onBusy]);
+  useEffect(()=>{if(preview)result.current?.focus({preventScroll:true});},[!!preview]);
+
+  async function request(file?:File) {
+    if (disabled || task.current || preview) return;
+    setError('');
+    if(file && (!file.size || file.size>maxBytes || !/^(audio\/(wav|x-wav|wave|mpeg|mp3|mp4|m4a|x-m4a|flac|x-flac|ogg|webm|aac)|video\/webm|application\/ogg)(;|$)/i.test(file.type))){
+      setError('Choose a non-empty WAV, MP3, WebM, OGG, M4A, AAC or FLAC file up to 5 MB.');
+      return;
+    }
+    const controller=new AbortController();
+    const token=getStoredToken();
+    task.current=controller;
+    setBusy(file?'Transcribing…':'Translating…');
+    const current=()=>active.current && !controller.signal.aborted && token===getStoredToken() && value===snapshot.current;
+    try {
+      if(file){
+        const data=await transcribeAudio(file,file.name,spoken,controller.signal);
+        if(!current())return;
+        if(!data.transcript?.trim()){setCorrection(true);return setError('No speech detected. Try again or type instead.');}
+        setCorrection(false);setSpoken('unknown');
+        setPreview({kind:'transcript',text:data.transcript,language:supported(data.languageCode)?data.languageCode:originalLanguage(data.transcript)});
+      } else {
+        const payload={text:value.trim(),sourceLanguageCode:source,targetLanguageCode:target};
+        const text=draft ? (await translateText(payload,controller.signal)).translatedText :
+          await translateNote({...payload,viaEnglish:false},controller.signal);
+        if(!current())return;
+        if(!text?.trim())return setError('Translation was empty. Try again or keep your text.');
+        setPreview({kind:'translation',text,language:target});
+
+      }
+    }catch(err){
+      if(current()){
+        const message=extractErrorMessage(err);
+        if(file && /transcript|language/i.test(message))setCorrection(true);
+        setError(message);
+      }
+    }finally{
+      if(task.current===controller){task.current=null;setBusy('');}
+    }
+  }
+
+  function finish(){
+    if(!recorder.current)return;
+    const file=recorder.current();
+    cancel();
+    if(file)void request(file);
+    else setError('No audio captured. Speak for a moment, then stop recording.');
+  }
+  async function start(){
+    if(task.current)return;
+    setError('');setSeconds(0);
+    claimMedia(interrupt);
+    const control=new AbortController();
+    task.current=control;
+    setBusy('Requesting microphone…');
+    try{
+      const result=await startRecording(control.signal,finish);
+      if(control.signal.aborted || !ownsMedia(interrupt) || !active.current)return;
+      recorder.current=result;
+      setBusy('Recording…');
+      const began=Date.now();
+      timer.current=window.setInterval(()=>{
+        const elapsed=Math.floor((Date.now()-began)/1000);
+        if(elapsed>=30)finish();else setSeconds(elapsed);
+      },250);
+    }catch{
+      if(!control.signal.aborted){
+        cancel();setError('Microphone unavailable or permission denied. Upload audio or type instead.');
+      }
+    }
+  }
+
+  const joined=(value.trimEnd() ? value.trimEnd()+'\n':'')+(preview?.text??'');
+  async function apply(append:boolean) {
+    if(!preview || disabled)return;
+    const next=append?joined:preview.text;
+    if(!next.trim() || next.length>limit)return;
+    if(!append && value.trim() && !await ask({title:'Replace existing text?',message:'This replaces only the text in this field. Review it before saving.',confirm:'Replace text',cancel:'Keep editing'}))return;
+    if(!active.current || snapshot.current!==value)return;
+    applied.current=next;
+    change(next);
+    setPreview(undefined);
+    setFrom(append ? '' : preview.language);
+    setTo('');
+  }
+
+  return <div className="min-w-0 space-y-2 text-sm">
+    <div className="flex flex-wrap items-center gap-2">
+      {!busy && !preview && <>
+        <Button variant="secondary" disabled={disabled} icon={<Mic size={16}/>} onClick={start}>Record voice</Button>
+        <Button variant="secondary" disabled={disabled} icon={<Upload size={16}/>} onClick={()=>input.current?.click()}>Upload audio</Button>
+        <input hidden ref={input} aria-label="Audio file" type="file" accept="audio/*,video/webm,application/ogg" onChange={e=>{
+          const file=e.target.files?.[0];e.target.value='';if(file)void request(file);
+        }}/>
+      </>}
+      {busy==='Recording…' && <Button variant="danger" icon={<Square size={16}/>} onClick={finish}>Stop recording</Button>}
+      {busy && <Button variant="secondary" onClick={cancel}>Cancel</Button>}
+      {!draft && !busy && !preview && <NotePlayback value={value} language={source} disabled={disabled}/>}
+    </div>
+    {correction && !preview && <label className="block">Correct language for next attempt<select className={fieldInputClass} value={spoken}
+      disabled={!!busy || disabled} onChange={e=>{setSpoken(e.target.value);setError('');}}>
+      <option value="unknown">Auto-detect</option>
+      {MAYURA_LANGUAGES.map(l=><option key={l.code} value={l.code}>{l.label}</option>)}
+    </select></label>}
+    <p className="text-xs text-secondary">Sarvam processes your input. Audio up to 30 s · 5 MB.</p>
+    <span role="status" className={busy==='Recording…'?'font-medium text-error':''}>{busy}</span>
+    {busy==='Recording…' && <span className="ml-2 tabular-nums">● 0:{String(seconds).padStart(2,'0')} / 0:30</span>}
+    {error && <p role="alert" className="text-error">{error}</p>}
+    {(draft || descriptions) && !!value.trim() && !preview && <div className="flex flex-wrap items-end gap-2">
+      {(ambiguous || (!correction && error.includes('language'))) && <LanguageSelect label="Check original language" value={source}
+        change={v=>{cancel();setFrom(v);}}/>}
+      <LanguageSelect label="Translate to" value={target} change={v=>{cancel();setTo(v);choose(v);setError('');}}/>
+      <Button variant="secondary" icon={<Languages size={16}/>} disabled={disabled || !!busy || value.length>transLimit || source===target}
+        onClick={()=>request()}>Translate</Button>
+      {value.length>transLimit && <p role="alert">Shorten the text to {transLimit.toLocaleString()} characters to translate.</p>}
+      {source===target && <p>Choose a different language for translation.</p>}
+    </div>}
+    {preview && <div className="space-y-2 rounded-xl border border-border-subtle bg-canvas p-3">
+      <label className="block font-medium">{preview.kind==='translation'?'Translation preview':'Transcript preview'}
+        <textarea ref={result} className={fieldInputClass+' mt-1'} rows={3} value={preview.text}
+          onChange={e=>setPreview({...preview,text:e.target.value})}/>
+      </label>
+      <p className="text-xs text-secondary">{preview.text.length} / {limit} · Review before applying. Your original text is unchanged.</p>
+      {preview.kind==='transcript' && preview.text.length<=limit && joined.length>limit && <p>Shorten the text to append it within the {limit} character limit.</p>}
+      {preview.text.length>limit && <p role="alert">Shorten this preview before applying it.</p>}
+      <div className="flex flex-wrap gap-2">
+        {preview.kind==='transcript' && value.trim() && <Button disabled={disabled || !preview.text.trim() || joined.length>limit} onClick={()=>apply(true)}>Append</Button>}
+        <Button disabled={disabled || !preview.text.trim() || preview.text.length>limit} onClick={()=>apply(false)}>
+          {preview.kind==='translation'?'Use translation':value.trim()?'Replace':'Apply transcript'}
+        </Button>
+        <Button variant="secondary" onClick={()=>setPreview(undefined)}>Keep original</Button>
+        {preview.kind==='transcript' && <Button variant="ghost" onClick={()=>{setCorrection(true);setPreview(undefined);}}>Wrong language?</Button>}
+        {!draft && <NotePlayback value={preview.text} language={preview.language} disabled={disabled}/>}
+      </div>
+    </div>}
+  </div>;
+}

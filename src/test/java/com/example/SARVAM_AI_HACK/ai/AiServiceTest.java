@@ -152,7 +152,7 @@ class AiServiceTest {
                 new com.example.SARVAM_AI_HACK.dto.common.Eligibility("CURRENT", true, null),
                 listingId, UUID.randomUUID(), "EcoMetals", MaterialCategory.METAL,
                 "Aluminium Scrap", MaterialUnit.KG, "800.000", "180.00", QualityGrade.A,
-                "Pune", false, null, null, null, null, Instant.now(), Instant.now(), com.example.SARVAM_AI_HACK.entity.ListingStatus.ACTIVE
+                "Pune", false, false, null, null, null, null, Instant.now(), Instant.now(), com.example.SARVAM_AI_HACK.entity.ListingStatus.ACTIVE
         );
         MatchResponse match = new MatchResponse(
                 summary, 95, null, false,

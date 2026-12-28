@@ -1,7 +1,8 @@
+import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
 import { useCallback, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { ArrowLeft, Building2, Loader2, MapPin } from 'lucide-react';
 import { Button, Card, InlineAlert, PageHeader } from '../components';
 import { useAuth } from '../context/AuthContext';
@@ -46,15 +47,9 @@ export function BusinessDetailPage() {
         description={business ? `${business.city}, ${business.state}` : undefined}
         action={
           <div className="flex flex-wrap gap-2">
-            <Link to="/marketplace">
-              <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>
-                Back to Marketplace
-              </Button>
-            </Link>
+            <ActionLink to="/marketplace" variant="secondary"><ArrowLeft className="h-4 w-4" />Back to Marketplace</ActionLink>
             {isOwnBusiness && (
-              <Link to="/profile">
-                <Button>Edit profile</Button>
-              </Link>
+              <ActionLink to="/profile" variant="primary">Edit profile</ActionLink>
             )}
           </div>
         }

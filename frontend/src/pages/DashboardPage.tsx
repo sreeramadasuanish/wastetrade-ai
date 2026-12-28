@@ -1,3 +1,7 @@
+import { switchTab } from '../components/keyboard';
+import { ActionLink } from '../components/Button';
+import { ItemNotes } from '../components/InventorySummary';
+import { DashboardInsightsPanel } from '../components/Discovery';
 import { obsolete } from '../services/readQueue';
 import { useAuth } from '../context/AuthContext';
 import { useLiveRead, market, demand, negotiation } from '../services/live';
@@ -62,13 +66,9 @@ export function DashboardPage() {
 
   const primaryAction =
     view === 'supplier' ? (
-      <Link to="/listings/new">
-        <Button icon={<Plus className="h-4 w-4" />}>Create listing</Button>
-      </Link>
+      <ActionLink to="/listings/new" variant="primary"><Plus className="h-4 w-4" />Create listing</ActionLink>
     ) : (
-      <Link to="/requirements/new">
-        <Button icon={<Plus className="h-4 w-4" />}>Create requirement</Button>
-      </Link>
+      <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />Create requirement</ActionLink>
     );
 
   return (
@@ -83,14 +83,15 @@ export function DashboardPage() {
       <div
         role="tablist"
         aria-label="Dashboard view"
+        onKeyDown={switchTab}
         className="flex flex-wrap gap-2"
       >
         <button
           type="button"
           role="tab"
-          aria-selected={view === 'supplier'}
+          aria-selected={view === 'supplier'} tabIndex={view==='supplier'?0:-1}
           onClick={() => setParams(current => { current.set('view', 'supplier'); return current; })}
-          className={`inline-flex min-h-[40px] items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+          className={`inline-flex min-h-11 items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
             view === 'supplier'
               ? 'border-emerald/30 bg-mint text-forest'
               : 'border-border-subtle bg-white text-secondary hover:bg-canvas hover:text-ink'
@@ -101,9 +102,9 @@ export function DashboardPage() {
         <button
           type="button"
           role="tab"
-          aria-selected={view === 'buyer'}
+          aria-selected={view === 'buyer'} tabIndex={view==='buyer'?0:-1}
           onClick={() => setParams(current => { current.set('view', 'buyer'); return current; })}
-          className={`inline-flex min-h-[40px] items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+          className={`inline-flex min-h-11 items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
             view === 'buyer'
               ? 'border-emerald/30 bg-mint text-forest'
               : 'border-border-subtle bg-white text-secondary hover:bg-canvas hover:text-ink'
@@ -134,12 +135,14 @@ export function DashboardPage() {
         </div>
       )}
 
+      {data && <DashboardInsightsPanel key={view} perspective={view} version={data.insightVersions?.[view]} />}
+
       {!loading && data && view === 'supplier' && (
         <div className="space-y-6">
           {/* At most 4 summary cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card className="h-full space-y-2">
-              <Link to="/listings?view=all" className="block rounded-[12px] focus-visible:outline-none">
+              <Link to="/listings?view=all" className="block rounded-[12px]">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>All owned listings</span>
                   <Package className="h-4 w-4 text-emerald" aria-hidden="true" />
@@ -175,7 +178,7 @@ export function DashboardPage() {
               </Card>
             </div>
 
-            <Link to="/offers?view=active&direction=received&role=supplier" className="block rounded-[12px] focus-visible:outline-none">
+            <Link to="/offers?view=active&direction=received&role=supplier" className="block rounded-[12px]">
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Pending offers</span>
@@ -189,7 +192,7 @@ export function DashboardPage() {
             </Link>
 
             <Card className="h-full space-y-2">
-              <Link to="/deals?status=CONFIRMED&role=supplier" className="block rounded-[12px] focus-visible:outline-none">
+              <Link to="/deals?status=CONFIRMED&role=supplier" className="block rounded-[12px]">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Active deals</span>
                   <Handshake className="h-4 w-4 text-emerald" aria-hidden="true" />
@@ -217,11 +220,7 @@ export function DashboardPage() {
               {data.supplier.recentListings.length === 0 ? (
                 <div className="space-y-3 py-2">
                   <p className="text-sm text-secondary">No listings created yet.</p>
-                  <Link to="/listings/new">
-                    <Button variant="secondary" icon={<Plus className="h-4 w-4" />}>
-                      Create listing
-                    </Button>
-                  </Link>
+                  <ActionLink to="/listings/new" variant="secondary"><Plus className="h-4 w-4" />Create listing</ActionLink>
                 </div>
               ) : (
                 <ul className="divide-y divide-border-subtle">
@@ -230,7 +229,7 @@ export function DashboardPage() {
                       <div className="min-w-0">
                         <Link
                           to={`/listings/${item.id}`}
-                          className="truncate text-sm font-semibold text-ink hover:text-forest hover:underline"
+                          className="text-sm font-semibold text-ink [overflow-wrap:anywhere] hover:text-forest hover:underline"
                         >
                           {item.material}
                         </Link>
@@ -239,6 +238,7 @@ export function DashboardPage() {
                           {item.eligibility.eligible ? `${formatQuantity(item.availableQuantity, item.unit)} available` : item.status} ·{' '}
                           {formatInr(item.pricePerUnit)} / {item.unit}
                         </p>
+                        <ItemNotes item={item}/>
                       </div>
                       <StatusBadge label={`Grade ${item.quality}`} tone="neutral" />
                     </li>
@@ -266,7 +266,7 @@ export function DashboardPage() {
                       <div className="min-w-0">
                         <Link
                           to={`/offers/${offer.id}`}
-                          className="truncate text-sm font-semibold text-ink hover:text-forest hover:underline"
+                          className="text-sm font-semibold text-ink [overflow-wrap:anywhere] hover:text-forest hover:underline"
                         >
                           {offer.listingMaterial}
                         </Link>
@@ -324,7 +324,7 @@ export function DashboardPage() {
         <div className="space-y-6">
           {/* At most 4 summary cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Link to="/requirements?view=active" className="block rounded-[12px] focus-visible:outline-none">
+            <Link to="/requirements?view=active" className="block rounded-[12px]">
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Active requirements</span>
@@ -337,7 +337,7 @@ export function DashboardPage() {
               </Card>
             </Link>
 
-            <Link to="/matches?scope=all" className="block rounded-[12px] focus-visible:outline-none">
+            <Link to="/matches?scope=all" className="block rounded-[12px]">
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Eligible matches</span>
@@ -350,7 +350,7 @@ export function DashboardPage() {
               </Card>
             </Link>
 
-            <Link to="/offers?view=active&direction=received&role=buyer" className="block rounded-[12px] focus-visible:outline-none">
+            <Link to="/offers?view=active&direction=received&role=buyer" className="block rounded-[12px]">
               <Card className="h-full transition-colors hover:border-emerald/50">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Pending offers</span>
@@ -364,7 +364,7 @@ export function DashboardPage() {
             </Link>
 
             <Card className="h-full space-y-2">
-              <Link to="/deals?status=CONFIRMED&role=buyer" className="block rounded-[12px] focus-visible:outline-none">
+              <Link to="/deals?status=CONFIRMED&role=buyer" className="block rounded-[12px]">
                 <div className="flex items-center justify-between text-sm text-secondary">
                   <span>Active deals</span>
                   <Handshake className="h-4 w-4 text-emerald" aria-hidden="true" />
@@ -392,11 +392,7 @@ export function DashboardPage() {
               {data.buyer.recentRequirements.length === 0 ? (
                 <div className="space-y-3 py-2">
                   <p className="text-sm text-secondary">No requirements posted yet.</p>
-                  <Link to="/requirements/new">
-                    <Button variant="secondary" icon={<Plus className="h-4 w-4" />}>
-                      Create requirement
-                    </Button>
-                  </Link>
+                  <ActionLink to="/requirements/new" variant="secondary"><Plus className="h-4 w-4" />Create requirement</ActionLink>
                 </div>
               ) : (
                 <ul className="divide-y divide-border-subtle">
@@ -404,10 +400,8 @@ export function DashboardPage() {
                     <li key={req.id} className="flex items-center justify-between gap-3 py-3">
                       <div className="min-w-0">
                         <Link
-                          to={req.eligibility.eligible
-                            ? `/matches?requirementId=${req.id}`
-                            : '/requirements?view=all'}
-                          className="truncate text-sm font-semibold text-ink hover:text-forest hover:underline"
+                          to={'/requirements/'+req.id}
+                          className="text-sm font-semibold text-ink [overflow-wrap:anywhere] hover:text-forest hover:underline"
                         >
                           {req.material}
                         </Link>
@@ -416,6 +410,10 @@ export function DashboardPage() {
                           {formatQuantity(req.quantity, req.unit)} · {formatInr(req.minPrice)} –{' '}
                           {formatInr(req.maxPrice)}
                         </p>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <ItemNotes item={req}/>
+                          {req.eligibility.eligible && <Link className="text-sm font-medium text-forest underline" to={'/matches?requirementId='+req.id}>Find matches</Link>}
+                        </div>
                       </div>
                       <StatusBadge
                         label={req.status}
@@ -446,7 +444,7 @@ export function DashboardPage() {
                       <div className="min-w-0">
                         <Link
                           to={`/offers/${offer.id}`}
-                          className="truncate text-sm font-semibold text-ink hover:text-forest hover:underline"
+                          className="text-sm font-semibold text-ink [overflow-wrap:anywhere] hover:text-forest hover:underline"
                         >
                           {offer.listingMaterial}
                         </Link>

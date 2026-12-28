@@ -1,9 +1,11 @@
+import { DocumentLink } from '../components/DocumentImport';
+import { InventoryHeading, ItemNotes } from '../components/InventorySummary';
+import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
 import { useAuth } from '../context/AuthContext';
 import { useCallback, useState } from 'react';
 import { FilterBar, useInventoryQuery } from '../components/FilterBar';
-import { Link } from 'react-router-dom';
 import { Plus, Loader2 } from 'lucide-react';
 import {
   Button,
@@ -12,8 +14,6 @@ import {
   InlineAlert,
   PageHeader,
   Pagination,
-  StatusBadge,
-  type BadgeTone,
 } from '../components';
 import { ListingImage } from '../components/ListingImage';
 import { extractErrorMessage } from '../services/api';
@@ -24,17 +24,10 @@ import {
   publishListing,
   changePublication,
 } from '../services/listingService';
-import type { ListingStatus, PageResponse } from '../types/api';
+import type { PageResponse } from '../types/api';
 import type { ListingResponse } from '../types/trade';
 import { formatInr, formatQuantity } from '../utils/format';
 
-const statusTone: Record<ListingStatus, BadgeTone> = {
-  DRAFT: 'neutral',
-  ACTIVE: 'success',
-  PAUSED: 'warning',
-  CLOSED: 'neutral',
-  REMOVED: 'error',
-};
 
 type PendingAction =
   | { type: 'publish'; listing: ListingResponse }
@@ -132,9 +125,10 @@ export function MyListingsPage() {
         title="My Listings"
         description="Manage published stock, drafts and listing history."
         action={
-          <Link to="/listings/new">
-            <Button icon={<Plus className="h-4 w-4" />}>Create listing</Button>
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <DocumentLink target="LISTING" />
+            <ActionLink to="/listings/new" variant="primary"><Plus className="h-4 w-4" />Create listing</ActionLink>
+          </div>
         }
       />
 
@@ -164,9 +158,7 @@ export function MyListingsPage() {
         <Card className="flex flex-col items-start gap-3 py-10">
           <h2 className="text-lg font-semibold text-ink">No listings in this view</h2>
           <p className="text-sm text-secondary">Adjust filters or choose All to review your listings.</p>
-          <Link to="/listings/new">
-            <Button icon={<Plus className="h-4 w-4" />}>Create listing</Button>
-          </Link>
+          <ActionLink to="/listings/new" variant="primary"><Plus className="h-4 w-4" />Create listing</ActionLink>
         </Card>
       )}
 
@@ -182,22 +174,9 @@ export function MyListingsPage() {
                   version={listing.imageVersion ?? listing.updatedAt}
                 />
                 <div className="flex flex-1 flex-col gap-3 p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium uppercase tracking-wide text-secondary">
-                        {listing.category} · Grade {listing.quality}
-                      </p>
-                      <h2 className="truncate text-base font-semibold text-ink">
-                        {listing.material}
-                      </h2>
-                    </div>
-                    <StatusBadge label={listing.status === 'ACTIVE' ? 'Published' : listing.status} tone={statusTone[listing.status]} />
-                  </div>
+                  <InventoryHeading item={listing}/>
 
-                  <p className="truncate text-sm text-secondary">{listing.location}</p>
-                  <DateRange eligibility={listing.eligibility} start={listing.availableFrom} end={listing.availableUntil} />
-
-                  <div className="flex items-baseline justify-between gap-2 border-t border-border-subtle pt-3 text-sm">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border-subtle pt-3 text-sm">
                     <span className="font-medium text-ink">
                       {Number(listing.remainingQuantity) === 0 ? 'Exhausted'
                         : Number(listing.availableQuantity) === 0 ? 'Fully reserved'
@@ -214,14 +193,11 @@ export function MyListingsPage() {
                   {listing.status === 'DRAFT' && Number(listing.remainingQuantity) === 0 && (
                     <p className="text-xs text-secondary">Add stock before publishing.</p>
                   )}
+                  <ItemNotes item={listing}/>
                   <div className="mt-auto flex flex-wrap gap-2 pt-2">
-                    <Link to={`/listings/${listing.id}`}>
-                      <Button variant="secondary">View</Button>
-                    </Link>
+                    <ActionLink to={'/listings/'+listing.id}>View details</ActionLink>
                     {listing.status !== 'CLOSED' && listing.status !== 'REMOVED' && (
-                      <Link to={`/listings/${listing.id}/edit`}>
-                        <Button variant="secondary">Edit</Button>
-                      </Link>
+                      <ActionLink to={'/listings/'+listing.id+'/edit'}>Edit</ActionLink>
                     )}
                     {listing.status === 'DRAFT' && (
                       <>
@@ -304,4 +280,3 @@ export function MyListingsPage() {
     </div>
   );
 }
-import { DateRange } from '../components/BusinessDates';

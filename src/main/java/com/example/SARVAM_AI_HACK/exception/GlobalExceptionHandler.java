@@ -69,6 +69,18 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(body);
     }
 
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> uploadTooLarge(HttpServletRequest request) {
+        return handleDomain(new DomainException(HttpStatus.PAYLOAD_TOO_LARGE,"FILE_TOO_LARGE",
+                "The upload exceeds the file or request limit."),request);
+    }
+
+    @ExceptionHandler({org.springframework.web.multipart.support.MissingServletRequestPartException.class,
+            org.springframework.web.bind.MissingServletRequestParameterException.class})
+    public ResponseEntity<ErrorResponse> missingInput(HttpServletRequest request) {
+        return handleDomain(new BadRequestException("A required file or parameter is missing."),request);
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleUnreadable(
             HttpMessageNotReadableException ex,

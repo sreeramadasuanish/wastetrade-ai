@@ -1,8 +1,15 @@
+import type { TextPreview } from '../components/TextAssist';
+import { ActionLink } from '../components/Button';
+import { useEditorRecovery } from '../components/EditorRecovery';
+import { useDecision } from '../context/DecisionDialog';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
+import { ConsistencyCheck } from '../components/ConsistencyCheck';
+import { DocumentImport } from '../components/DocumentImport';
+import { NotesField } from '../components/NotesField';
 import { useCurrentView, useDraftGuard } from '../services/viewLifecycle';
-import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useLayoutEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { isAxiosError } from 'axios';
 import { ArrowLeft, Loader2, Upload } from 'lucide-react';
 import {
@@ -109,12 +116,13 @@ export function ListingFormPage() {
   const [unavailable, setUnavailable] = useState(false);
   useLiveRead(id, h => h.ids.listingId === id, async (signal, background) => {
     if (!id) return;
-    if (!background) setLoading(true);
+    if (!background && savedListing?.id !== id) setLoading(true);
     try {
       const data = await fetchListing(id, signal);
       if (obsolete(signal)) return;
       setUnavailable(false);
-      if (background && savedListing) {
+      // A create redirect can finish its first read after the user resumes editing.
+      if (savedListing?.id === id) {
         if (data.revision !== savedListing.revision) {
           setConflict(previous => previous?.revision === data.revision && previous.reservedQuantity === data.reservedQuantity ? previous : data);
           setPublishDialogOpen(false);
@@ -169,7 +177,42 @@ export function ListingFormPage() {
       form.description.trim() !== savedListing.description
     : false;
 
-  const markSaved = useDraftGuard(isDirty || (!savedListing && JSON.stringify(form) !== JSON.stringify(initialForm)));
+  const [importBusy,setImportBusy] = useState(false);
+  const [importDirty,setImportDirty] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [notePreview,setNotePreview] = useState<TextPreview>();
+  const [draftPreview,setDraftPreview] = useState<TextPreview>();
+  const pendingPreview = !!(notePreview || draftPreview);
+  const audioBusy = draftBusy || noteBusy;
+  const ask = useDecision();
+  useLayoutEffect(() => {
+    // A manual create redirects to its own editor with the scratchpad intact.
+    if (savedListing?.id === id) return;
+    setNotes('');
+    setNotePreview(undefined);
+    setDraftPreview(undefined);
+    setForm(initialForm);
+    setSavedListing(null);
+    setConflict(null);
+    setUnavailable(false);
+    setFieldErrors({});
+    setFormError(null);
+    setSuccessMessage(null);
+  }, [id]);
+  const changed = isDirty || (!savedListing && JSON.stringify(form) !== JSON.stringify(initialForm));
+  const dirty = Boolean(notes.trim()) || changed || pendingPreview;
+  const recovery = useEditorRecovery('listing', id, !id ? 'new' :
+    savedListing?.id === id ? String(savedListing.revision) : undefined,
+    form, notes, dirty, {notePreview,draftPreview}, (values,text,previews) => {
+      setNotePreview(previews.notePreview ?? undefined);
+      setDraftPreview(previews.draftPreview ?? undefined);
+      setForm(prev=>({...prev,...values}));
+      setNotes(text);
+      setFormError(null);
+      setFieldErrors({});
+    });
 
   const validate = (): Record<string, string> => {
     const errors: Record<string, string> = {};
@@ -181,7 +224,6 @@ export function ListingFormPage() {
     if (!form.location.trim()) errors.location = 'Location is required.';
     if (!form.start && (!savedListing || Boolean(savedListing.availableFrom))) errors.window = 'Choose a start date.';
     else if (form.end && form.end < form.start) errors.window = 'End date must be on or after the start date.';
-    if (!form.description.trim()) errors.description = 'Description is required.';
     const hasLat = form.latitude.trim().length > 0;
     const hasLon = form.longitude.trim().length > 0;
     if (hasLat !== hasLon) {
@@ -191,11 +233,34 @@ export function ListingFormPage() {
     return errors;
   };
 
-  const handleSave = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const blocked = busy || locked;
+  const businessDraft = !pendingPreview && changed && (!id || savedListing?.status === 'DRAFT') && !Object.keys(validate()).length;
+  const canKeep = dirty && !blocked && !importDirty && !audioBusy && !importBusy && recovery.ready;
+  const markSaved = useDraftGuard(dirty || audioBusy || importDirty || saving, {
+    busy,
+    editorState: JSON.stringify([id,form,notes,notePreview,draftPreview,savedListing?.revision,businessDraft]),
+    message: canKeep ? (businessDraft
+      ? 'Save a business draft without publishing. Any AI drafting text stays private for 24 hours.'
+      : 'Save these edits privately for 24 hours. No business record or published quantity will change.')
+      : 'Discard unsaved edits, including any document corrections? Saved records will remain.',
+    discard: () => recovery.leave(false),
+    save: !canKeep ? undefined : async () => {
+      if (businessDraft) await handleSave();
+      else await recovery.leave(true);
+    },
+  });
+
+  async function handleSave(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    const leaving = !event;
+    if (leaving && (blocked || !recovery.ready || importBusy || audioBusy)) throw new Error('Review current changes before saving.');
     if (busy || locked) return;
     setSuccessMessage(null);
     setFormError(null);
+    if (pendingPreview || audioBusy) {
+      setFormError('Finish the AI request or review the text preview before saving.'); return;
+    }
+    if (importBusy) {setFormError('Wait for the document request to finish or cancel it first.');return;}
     const errors = validate();
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -203,6 +268,8 @@ export function ListingFormPage() {
       return;
     }
 
+    if (importDirty && !await ask({title:'Save the manual draft and leave this page?',
+      message:'Unsaved document corrections will be lost. Saved imports will remain.',confirm:'Save manual draft'})) return;
     setSaving(true);
     setFieldErrors({});
     try {
@@ -222,18 +289,23 @@ export function ListingFormPage() {
       };
       if (isEditing && id) {
         if (!savedListing) return;
-        const updated = await updateListing(id, { ...payload, revision: savedListing.revision });
+        const updated = await recovery.commit(leaving, options => updateListing(id, { ...payload, revision: savedListing.revision }, options));
+        if (leaving) return;
         if (!currentView()) return;
         setSavedListing(updated);
+        setConflict(prev=>prev?.revision===updated.revision ? null : prev);
         setForm(toForm(updated));
         setSuccessMessage('Listing updated.');
       } else {
-        const created = await createListingDraft(payload);
+        const created = await recovery.commit(leaving, options => createListingDraft(payload, options));
+        if (leaving) return;
         if (!currentView()) return;
         setSavedListing(created);
-        markSaved();
+        setForm(toForm(created));
+        const destination = `/listings/${created.id}/edit`;
+        markSaved(destination);
         setSuccessMessage('Draft saved. You can now add a photo and publish.');
-        navigate(`/listings/${created.id}/edit`, { replace: true });
+        navigate(destination, { replace: true });
       }
     } catch (err) {
       setFieldErrors(extractFieldErrors(err));
@@ -247,10 +319,11 @@ export function ListingFormPage() {
           setFormError(extractErrorMessage(refreshError));
         }
       }
+      if (leaving) throw err;
     } finally {
       setSaving(false);
     }
-  };
+  }
 
   const handleImageSelect = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -303,6 +376,7 @@ export function ListingFormPage() {
       const updated = await publishListing(savedListing.id);
       if (!currentView()) return;
       setSavedListing(updated);
+      setNotes('');
       setPublishDialogOpen(false);
       setSuccessMessage('Listing published and now active.');
     } catch (err) {
@@ -319,14 +393,15 @@ export function ListingFormPage() {
         title={isEditing ? 'Edit listing' : 'Create listing'}
         description="Provide material details, quantity, INR price, location, and an optional photo."
         action={
-          <Link to="/listings">
-            <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>
-              Back to listings
-            </Button>
-          </Link>
+          <ActionLink to="/listings" variant="secondary"><ArrowLeft className="h-4 w-4" />Back to listings</ActionLink>
         }
       />
 
+      {recovery.banner}
+      <fieldset className="min-w-0 space-y-6" disabled={!recovery.ready}>
+      {!isEditing && <fieldset disabled={saving} className="min-w-0">
+        <DocumentImport target="LISTING" onDirty={setImportDirty} onBusy={setImportBusy} />
+      </fieldset>}
       {loading && (
         <div role="status" className="flex items-center gap-2 py-8 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
@@ -362,6 +437,10 @@ export function ListingFormPage() {
           {(!savedListing || savedListing.status === 'DRAFT') && (
             <AiAssistPanel
               targetType="LISTING"
+              notes={notes} setNotes={setNotes} onBusy={setDraftBusy} preview={draftPreview} setPreview={setDraftPreview}
+              onUseNotes={text=>setForm(prev=>({...prev,description:text}))}
+              fields={form}
+              disabled={busy || locked}
               onApplyDraft={(draft: DraftResponse) => {
                 setForm((prev) => ({
                   ...prev,
@@ -396,6 +475,7 @@ export function ListingFormPage() {
               </p>
             )}
             <form onSubmit={handleSave} noValidate className="space-y-4">
+              <fieldset disabled={saving || publishing} className="min-w-0 space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <FormField id="lst-category" label="Category" required error={fieldErrors.category}>
                   <select
@@ -532,21 +612,14 @@ export function ListingFormPage() {
                 </FormField>
               </div>
 
-              <FormField
-                id="lst-description"
-                label="Description"
-                required
-                error={fieldErrors.description}
-              >
-                <textarea
-                  id="lst-description"
-                  rows={4}
-                  value={form.description}
-                  onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
-                  placeholder="Describe condition, sorting, contamination level, and pickup details."
-                  className={fieldInputClass}
-                />
-              </FormField>
+              <NotesField preview={notePreview} setPreview={setNotePreview} onBusy={setNoteBusy}
+                disabled={busy || locked} id="lst-description" listing={true} value={form.description}
+                error={fieldErrors.description} change={description=>setForm(prev=>({...prev,description}))}/>
+
+              {pendingPreview && <p role="status" className="text-sm text-secondary">Apply or dismiss the preview in {draftPreview?'Create with AI':'Notes'} before saving. It is included in private recovery.</p>}
+
+              <ConsistencyCheck target="LISTING" id={id} fields={form} revision={savedListing?.revision}
+                disabled={locked || busy} />
 
               <div className="flex flex-col items-end gap-2 pt-2">
                 {savedListing?.status === 'DRAFT' && (isDirty || Number(savedListing.remainingQuantity) === 0) && (
@@ -556,17 +629,15 @@ export function ListingFormPage() {
                 )}
                 <div className="flex flex-wrap justify-end gap-2">
                   {savedListing && (
-                    <Link to={`/listings/${savedListing.id}`}>
-                      <Button variant="secondary">Preview</Button>
-                    </Link>
+                    <ActionLink to={`/listings/${savedListing.id}`} variant="secondary">Preview</ActionLink>
                   )}
-                  <Button type="submit" disabled={busy || locked} isLoading={saving}>
+                  <Button type="submit" disabled={busy || locked || pendingPreview || audioBusy} isLoading={saving}>
                     {isEditing ? 'Save changes' : 'Save draft'}
                   </Button>
                   {savedListing?.status === 'DRAFT' && (
                     <Button
                       variant="secondary"
-                      disabled={isDirty || busy || locked || Number(savedListing.remainingQuantity) === 0}
+                      disabled={pendingPreview || audioBusy || isDirty || busy || locked || Number(savedListing.remainingQuantity) === 0}
                       onClick={() => setPublishDialogOpen(true)}
                     >
                       Publish listing
@@ -574,6 +645,7 @@ export function ListingFormPage() {
                   )}
                 </div>
               </div>
+              </fieldset>
             </form>
           </Card>
 
@@ -626,10 +698,12 @@ export function ListingFormPage() {
         </>
       )}
 
+      </fieldset>
       <ConfirmDialog
         open={publishDialogOpen}
         title="Confirm publication"
-        description="Once published, buyers will be able to view this listing with the current details."
+        description={'Once published, buyers will be able to view this listing with the current details.' +
+          (notes.trim() ? ' Your separate AI drafting text will be discarded.' : '')}
         confirmLabel="Publish"
         isLoading={publishing}
         onConfirm={() => void handlePublish()}

@@ -1,3 +1,5 @@
+import { ReadingPreference } from '../context/ReadingContext';
+import { useDraftGuard } from '../services/viewLifecycle';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -10,7 +12,7 @@ import { updateCurrentUser } from '../services/userService';
 import type { BusinessResponse } from '../types/auth';
 
 export function ProfilePage() {
-  const { user, setUser } = useAuth();
+  const { user, setUser, features } = useAuth();
 
   // User profile form state
   const [userName, setUserName] = useState(user?.name ?? '');
@@ -42,6 +44,11 @@ export function ProfilePage() {
   const nameChanged = editingName && originalName !== user?.name;
   const [editingBusiness, setEditingBusiness] = useState(false);
   const [review, setReview] = useState(false);
+  const businessDirty = editingBusiness && business !== null &&
+    (Object.keys(businessForm) as (keyof typeof businessForm)[]).some(
+      key => businessForm[key].trim() !== (business[key] ?? '')
+    );
+  useDraftGuard(businessDirty || (editingName && userName.trim() !== user?.name));
   useEffect(() => {
     if (!editingName && user) setUserName(user.name);
   }, [user, editingName]);
@@ -155,6 +162,16 @@ export function ProfilePage() {
         description="Manage your account details and company profile."
       />
 
+      {import.meta.env.DEV && location.search==='?diagnostics' && <Card>
+        <h2 className="text-lg font-semibold text-ink">Local update settings</h2>
+        <p className="mt-2 text-sm text-secondary">
+          Live updates {features.live?'enabled':'off'} · Date rules {features.enforced?'enforced':'off'} · Calendar filters and alerts {features.calendar?'enabled':'off'}
+        </p>
+        {features.mismatch && <p role="status" className="mt-2 text-sm text-ink">
+          Local settings differ. Enable both live and calendar evaluation on the API and in Vite, then restart both and sign in again.
+        </p>}
+      </Card>}
+      <ReadingPreference />
       {/* User profile card */}
       <Card>
         <h2 className="text-lg font-semibold text-ink">Your account</h2>
@@ -174,6 +191,7 @@ export function ProfilePage() {
               <FormField id="profile-name" label="Full name" required error={userFieldErrors.name}>
                 <input
                   id="profile-name"
+                  disabled={userSaving}
                   type="text"
                   value={userName}
                   onChange={(e) => { setOriginalName(previous => previous ?? user?.name ?? null); setUserName(e.target.value); }}
@@ -241,6 +259,7 @@ export function ProfilePage() {
               <Button variant="secondary" onClick={() => setReview(false)}>Review my entries</Button>
             </InlineAlert>}
             <form onChange={() => setEditingBusiness(true)} onSubmit={handleSaveBusiness} noValidate className="space-y-4">
+              <fieldset disabled={businessSaving} className="min-w-0 space-y-4">
                 <FormField
                   id="biz-name"
                   label="Business name"
@@ -375,7 +394,8 @@ export function ProfilePage() {
                     Save business
                   </Button>
                 </div>
-              </form>
+              </fieldset>
+            </form>
             </>
           )}
         </div>

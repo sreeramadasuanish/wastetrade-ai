@@ -62,7 +62,15 @@ public class SarvamClient {
         };
 
         MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
-        body.add("file", fileResource);
+        String format = safeName.substring(safeName.lastIndexOf('.')+1);
+        String mime = switch (format) {
+            case "mp3" -> "audio/mpeg";
+            case "m4a" -> "audio/mp4";
+            default -> "audio/"+format;
+        };
+        var headers = new org.springframework.http.HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType(mime));
+        body.add("file", new org.springframework.http.HttpEntity<>(fileResource,headers));
         body.add("model", properties.sttModel());
         body.add("mode", "transcribe");
         if (languageCode != null && !languageCode.isBlank()) {
@@ -80,8 +88,16 @@ public class SarvamClient {
                 .body(String.class), "transcription");
 
         JsonNode root = parseJson(raw, "transcription");
+        if(!root.path("transcript").isString() && !root.path("transcript").isNull())
+            throw new DomainException(HttpStatus.BAD_GATEWAY,"AI_INVALID_RESULT","Could not read the transcript. Try again or type instead.");
         String transcript = root.path("transcript").asString("").trim();
         String detectedLang = root.path("language_code").asString(languageCode == null ? "unknown" : languageCode);
+        if (!transcript.isEmpty() && languageCode!=null && !"unknown".equals(languageCode)) {
+            if (!"unknown".equals(detectedLang) && !languageCode.equals(detectedLang))
+                throw languageError(true);
+            verifyScript(transcript,languageCode,true);
+            detectedLang=languageCode;
+        } else if (!transcript.isEmpty()) verifyScript(transcript,detectedLang,true);
         return new SttResult(transcript, detectedLang);
     }
 
@@ -113,13 +129,131 @@ public class SarvamClient {
             );
         }
         String resolvedSource = root.path("source_language_code").asString(sourceLanguageCode);
+        if (!targetLanguageCode.equals(root.path("target_language_code").asString(targetLanguageCode))
+                || (!"auto".equals(sourceLanguageCode) && !resolvedSource.equals(sourceLanguageCode)))
+            throw languageError(false);
+        verifyScript(translated,targetLanguageCode,false);
         return new TranslateResult(translated, resolvedSource);
     }
 
+    private static DomainException languageError(boolean speech) {
+        return new DomainException(HttpStatus.BAD_GATEWAY, "AI_LANGUAGE_MISMATCH", speech
+                ? "The transcript did not match the speaking language. Check the language and try again."
+                : "The translation did not match the selected language. Check the original language or retry.");
+    }
+
+    // Reject obvious script mismatches. Preserve numbers and embedded Latin product codes.
+    private static void verifyScript(String text, String language, boolean speech) {
+        var expected = switch (language) {
+            case "en-IN" -> "LATIN";
+            case "hi-IN","mr-IN" -> "DEVANAGARI";
+            case "gu-IN" -> "GUJARATI";
+            case "te-IN" -> "TELUGU";
+            case "ta-IN" -> "TAMIL";
+            case "bn-IN" -> "BENGALI";
+            case "kn-IN" -> "KANNADA";
+            case "ml-IN" -> "MALAYALAM";
+            case "od-IN" -> "ORIYA";
+            case "pa-IN" -> "GURMUKHI";
+            default -> "";
+        };
+        if (expected.isEmpty()) return;
+        int matches=0, other=0, latin=0;
+        for(int c : text.codePoints().filter(Character::isLetter).toArray()) {
+            var script=Character.UnicodeScript.of(c).name();
+            if(expected.equals(script)) matches++;
+            else if("LATIN".equals(script)) latin++;
+            else other++;
+        }
+        if(other>matches || (!speech && matches==0 && latin>0)) throw languageError(speech);
+    }
+
+    void synthesize(String text, String language, ReadingSettings settings, SpeechAudio output) {
+        ensureConfigured();
+        var payload = Map.of("model", settings.model(), "speaker", settings.speaker(), "text", text,
+                "language_code", language, "speech_sample_rate", 22050, "output_audio_codec", "wav");
+        String raw = execute(() -> restClient.post().uri("/text-to-speech")
+                .header(API_KEY_HEADER, properties.key()).contentType(MediaType.APPLICATION_JSON)
+                .body(payload).exchange((request,response) -> {
+                    var status = response.getStatusCode();
+                    if (status.is4xxClientError()) {
+                        throw org.springframework.web.client.HttpClientErrorException.create(
+                                status, "Speech request rejected", response.getHeaders(), null, null);
+                    }
+                    if (!status.is2xxSuccessful()) throw SpeechAudio.invalid();
+                    int limit = 8 * 1024 * 1024;
+                    if (response.getHeaders().getContentLength() > limit) throw SpeechAudio.invalid();
+                    byte[] bytes = response.getBody().readNBytes(limit + 1);
+                    if (bytes.length > limit) throw SpeechAudio.invalid();
+                    return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                }), "speech");
+        var audios = parseJson(raw, "speech").path("audios");
+        if (!audios.isArray() || audios.size()==0 || audios.size()>16) throw SpeechAudio.invalid();
+        for (var audio : audios) output.append(audio.asString(""));
+    }
+
+    JsonNode decide(Map<String,Object> request) {
+        return bounded(restClient.post().uri("/v2/systemone").contentType(MediaType.APPLICATION_JSON)
+                .body(request), "consistency", 32768);
+    }
+
+    JsonNode extract(byte[] pdf, String schema) {
+        var body = new LinkedMultiValueMap<String,Object>();
+        body.add("file", new ByteArrayResource(pdf) {
+            @Override public String getFilename() { return "materials.pdf"; }
+        });
+        body.add("schema",schema);
+        body.add("output_format","json");
+        body.add("model","sarvam-vision-v1");
+        body.add("mode","basic");
+        return bounded(restClient.post().uri("/doc-ai/v1/job/extract")
+                .contentType(MediaType.MULTIPART_FORM_DATA).body(body), "document submission", 32768);
+    }
+
+    JsonNode document(String id, boolean results) {
+        return bounded(restClient.get().uri("/doc-ai/v1/job/{id}/" + (results ? "results" : "status"),id),
+                "document retrieval", results ? 1048576 : 65536);
+    }
+
+    private JsonNode bounded(RestClient.RequestHeadersSpec<?> request, String operation, int limit) {
+        ensureConfigured();
+        String raw = execute(() -> request.header(API_KEY_HEADER,properties.key()).exchange((req,res) -> {
+            var status=res.getStatusCode();
+            if (!status.is2xxSuccessful()) throw org.springframework.web.client.HttpClientErrorException.create(
+                    status,"Provider request failed",res.getHeaders(),null,null);
+            byte[] bytes=res.getBody().readNBytes(limit+1);
+            if (bytes.length>limit) throw new DomainException(HttpStatus.BAD_GATEWAY,"AI_INVALID_RESULT",
+                    "Provider result exceeds the review limit.");
+            return new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+        }),operation);
+        return parseJson(raw,operation);
+    }
+
+    String negotiationChat(String model, String instructions, String context, int tokens) {
+        var payload = Map.of("model",model,"messages",List.of(
+                Map.of("role","system","content",instructions), Map.of("role","user","content",context)),
+                "temperature",0.1,"max_tokens",tokens,"stream",false,"response_format",Map.of("type","json_object"));
+        var root = bounded(restClient.post().uri("/v2/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON).body(payload),"negotiation",32768);
+        var choice = root.path("choices").path(0);
+        var content = choice.path("message").path("content");
+        if (!"stop".equals(choice.path("finish_reason").asString("")) || !content.isString()
+                || content.asString().length()>1024 || content.asString().isBlank()) throw EditorSettings.invalid();
+        return content.asString();
+    }
+
     public String completeChat(String systemPrompt, String userPrompt, int maxTokens) {
+        return completeChat(systemPrompt,userPrompt,maxTokens,null);
+    }
+
+    public static Map<String,Object> objectSchema(Map<String,?> properties) {
+        return Map.of("type","object","additionalProperties",false,"required",properties.keySet(),"properties",properties);
+    }
+
+    public String completeChat(String systemPrompt, String userPrompt, int maxTokens, Map<String,Object> schema) {
         ensureConfigured();
 
-        Map<String, Object> payload = Map.of(
+        Map<String, Object> payload = new java.util.LinkedHashMap<>(Map.of(
                 "model", properties.chatModel(),
                 "messages", List.of(
                         Map.of("role", "system", "content", systemPrompt),
@@ -128,7 +262,12 @@ public class SarvamClient {
                 "temperature", 0.2,
                 "max_tokens", maxTokens,
                 "stream", false
-        );
+        ));
+        if (schema!=null && "sarvam-105b".equals(properties.chatModel())) {
+            payload.put("reasoning_effort", null);
+            payload.put("response_format", schema.isEmpty()?Map.of("type","json_object"):Map.of("type","json_schema","json_schema",
+                    Map.of("name","wastetrade_result","strict",true,"schema",schema)));
+        }
 
         String raw = execute(() -> restClient.post()
                 .uri("/v2/chat/completions")
@@ -141,18 +280,18 @@ public class SarvamClient {
         JsonNode root = parseJson(raw, "request");
         JsonNode choice = root.path("choices").path(0);
         String finishReason = choice.path("finish_reason").asString("");
+        if ("length".equals(finishReason)) {
+            log.warn("Truncated Sarvam response (limit={}, completionTokens={}, reasoningTokens={})",maxTokens,
+                    root.path("usage").path("completion_tokens").asInt(-1),
+                    root.path("usage").path("completion_tokens_details").path("reasoning_tokens").asInt(-1));
+            throw new DomainException(HttpStatus.BAD_GATEWAY,"AI_TRUNCATED_RESPONSE",
+                    "The response was incomplete. Please retry or continue manually.");
+        }
         JsonNode contentNode = choice.path("message").path("content");
-        if (contentNode.isMissingNode() || contentNode.isNull() || contentNode.asString("").isBlank()) {
+        if ((schema!=null && !"stop".equals(finishReason)) || !contentNode.isString() || contentNode.asString("").isBlank()) {
             log.warn("Sarvam chat completion returned empty content (finishReason={}, completionTokens={})",
                     finishReason,
                     root.path("usage").path("completion_tokens").asInt(-1));
-            if ("length".equals(finishReason)) {
-                throw new DomainException(
-                        HttpStatus.BAD_GATEWAY,
-                        "AI_TRUNCATED_RESPONSE",
-                        "AI service ran out of response space before finishing. Please try a shorter description or continue manually."
-                );
-            }
             throw new DomainException(
                     HttpStatus.BAD_GATEWAY,
                     "AI_MALFORMED_RESPONSE",
@@ -193,6 +332,9 @@ public class SarvamClient {
                         "AI assistance is temporarily rate-limited. Please wait a moment or continue manually."
                 );
             }
+            if (code==400 && "transcription".equals(operation))
+                throw new DomainException(HttpStatus.BAD_REQUEST,"AI_AUDIO_INVALID",
+                        "Could not read the audio. Choose a playable clip up to 30 seconds or record again.");
             if (code == 401 || code == 403) {
                 throw new DomainException(
                         HttpStatus.SERVICE_UNAVAILABLE,

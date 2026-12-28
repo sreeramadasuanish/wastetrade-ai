@@ -9,6 +9,41 @@ import type {
   OfferResponse,
 } from '../types/negotiation';
 
+export interface NegotiationSource {
+  listingId?:string;
+  requirementId?:string|null;
+  offerId?:string;
+}
+export interface AssistantRequest extends NegotiationSource {
+  locale:string;
+  draft?: {quantity?:string;pricePerUnit?:string};
+  respectBudget?:boolean;
+}
+export interface NegotiationPreview {
+  snapshot:string;
+  unit:string;
+  available:string;
+  maximum:string;
+  listingPrice?:string;
+  earlierRevisions:boolean;
+  revisions:{id:string;party:string;quantity:string;pricePerUnit:string;status:string}[];
+  explanation:string;
+  reason:string;
+  nextAction:string;
+  terms?:{quantity:string;pricePerUnit:string;total:string};
+}
+const assistantPath='/api/v1/ai/negotiation/';
+export async function previewNegotiation(request:AssistantRequest,summary:boolean,signal:AbortSignal) {
+  const {data}=await apiClient.post<NegotiationPreview>(assistantPath+(summary?'summary':'suggest'),
+    request,{signal,timeout:50000});
+  if (!data.snapshot || !Array.isArray(data.revisions) || !data.explanation || (summary && data.terms))
+    throw Error('Invalid negotiation preview');
+  return data;
+}
+export async function verifyPreview(request:AssistantRequest,snapshot:string,summary:boolean,signal:AbortSignal) {
+  await apiClient.post(assistantPath+'review',request,{params:{snapshot,summary},signal});
+}
+
 export async function createOffer(payload: OfferRequest): Promise<OfferResponse> {
   const { data } = await apiClient.post<OfferResponse>('/api/v1/offers', payload);
   return data;

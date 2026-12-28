@@ -1,8 +1,11 @@
+import { ActionLink } from '../components/Button';
+import { DocumentLink } from '../components/DocumentImport';
+import { ItemNotes, RequirementLinks, RequirementOverview } from '../components/InventorySummary';
+import { useAuth } from '../context/AuthContext';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead, demand } from '../services/live';
 import { useCallback, useState } from 'react';
 import { FilterBar, useInventoryQuery } from '../components/FilterBar';
-import { Link } from 'react-router-dom';
 import { Loader2, Plus } from 'lucide-react';
 import {
   Button,
@@ -11,31 +14,23 @@ import {
   InlineAlert,
   PageHeader,
   Pagination,
-  StatusBadge,
-  type BadgeTone,
 } from '../components';
-import { RequirementProgress } from '../components/RequirementProgress';
 import { extractErrorMessage } from '../services/api';
 import {
   closeRequirement,
   fetchMyRequirements,
   publishRequirement,
 } from '../services/requirementService';
-import type { PageResponse, RequirementStatus } from '../types/api';
+import type { PageResponse } from '../types/api';
 import type { RequirementResponse } from '../types/trade';
-import { formatInr, formatQuantity } from '../utils/format';
 
-const statusTone: Record<RequirementStatus, BadgeTone> = {
-  DRAFT: 'neutral',
-  ACTIVE: 'success',
-  CLOSED: 'neutral',
-};
 
 type PendingAction =
   | { type: 'publish'; requirement: RequirementResponse }
   | { type: 'close'; requirement: RequirementResponse };
 
 export function MyRequirementsPage() {
+  const {user} = useAuth();
   const {query, page, setPage} = useInventoryQuery();
   const [data, setData] = useState<PageResponse<RequirementResponse> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -67,7 +62,7 @@ export function MyRequirementsPage() {
     }
   }, [query, setPage]);
 
-  const refreshView = useLiveRead(query, h => demand(h) || (h.type === 'BUSINESS_CHANGED' && Boolean(query.city)),
+  const refreshView = useLiveRead(query, h => demand(h) || (h.type === 'BUSINESS_CHANGED' && h.ids.businessId === user?.businessId),
     (signal, background) => loadRequirements(page, signal, background));
 
   const executePendingAction = async () => {
@@ -100,9 +95,10 @@ export function MyRequirementsPage() {
         title="My Requirements"
         description="Manage the materials your business is looking to buy."
         action={
-          <Link to="/requirements/new">
-            <Button icon={<Plus className="h-4 w-4" />}>Create requirement</Button>
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <DocumentLink target="REQUIREMENT" />
+            <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />Create requirement</ActionLink>
+          </div>
         }
       />
 
@@ -132,9 +128,7 @@ export function MyRequirementsPage() {
         <Card className="flex flex-col items-start gap-3 py-10">
           <h2 className="text-lg font-semibold text-ink">No requirements in this view</h2>
           <p className="text-sm text-secondary">Adjust filters or choose All to review your requirements.</p>
-          <Link to="/requirements/new">
-            <Button icon={<Plus className="h-4 w-4" />}>Create requirement</Button>
-          </Link>
+          <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />Create requirement</ActionLink>
         </Card>
       )}
 
@@ -143,40 +137,10 @@ export function MyRequirementsPage() {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {data.items.map((req) => (
               <Card key={req.id} className="flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium uppercase tracking-wide text-secondary">
-                      {req.category} · Min Grade {req.minimumQuality}
-                    </p>
-                    <h2 className="truncate text-base font-semibold text-ink">{req.material}</h2>
-                  </div>
-                  <StatusBadge label={req.status} tone={statusTone[req.status]} />
-                </div>
-
-                <p className="truncate text-sm text-secondary">{req.location}</p>
-                <DateRange eligibility={req.eligibility} demand start={req.requiredFrom} end={req.requiredBy} />
-                {req.status !== 'DRAFT' && <RequirementProgress requirement={req} />}
-
-                <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border-subtle pt-3 text-sm">
-                  <span className="font-medium text-ink">
-                    {formatQuantity(req.quantity, req.unit)}
-                  </span>
-                  <span className="font-semibold text-forest">
-                    {formatInr(req.minPrice)} – {formatInr(req.maxPrice)} / {req.unit}
-                  </span>
-                </div>
-
+                <RequirementOverview item={req}/>
+                <ItemNotes item={req}/>
                 <div className="mt-auto flex flex-wrap gap-2 pt-2">
-                  {req.eligibility.eligible && (
-                    <Link to={`/matches?requirementId=${req.id}`}>
-                      <Button variant="secondary">Find matches</Button>
-                    </Link>
-                  )}
-                  {req.status !== 'CLOSED' && (
-                    <Link to={`/requirements/${req.id}/edit`}>
-                      <Button variant="secondary">Edit</Button>
-                    </Link>
-                  )}
+                  <RequirementLinks item={req}/>
                   {req.status === 'DRAFT' && (
                     <Button
                       onClick={() => setPendingAction({ type: 'publish', requirement: req })}
@@ -224,4 +188,3 @@ export function MyRequirementsPage() {
     </div>
   );
 }
-import { DateRange } from '../components/BusinessDates';

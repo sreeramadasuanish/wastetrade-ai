@@ -62,10 +62,10 @@ export async function verify({browser,ui,call,listing,tokens,password,sql,publis
   if(process.argv.includes('--recovery')){
     const p=await open('supplier','/listings/new',390);
     await p.fill('#lst-description','Keep manual input');
-    await p.getByPlaceholder(/Type or record material/).fill('Copper in Pune');
+    await p.getByPlaceholder(/Describe your material/).fill('Copper in Pune');
     provider.fail=true;
     const failure=p.waitForResponse(r=>r.url().endsWith('/ai/draft'));
-    await button(p,'Fill draft fields').click();
+    await button(p,'Generate draft').click();
     assert.ok((await failure).status()>=500);
     await p.getByRole('alert').first().waitFor();
     assert.equal(await p.inputValue('#lst-description'),'Keep manual input');

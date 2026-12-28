@@ -103,6 +103,7 @@ public class ListingService {
         }
         var available = listing.availableQuantity(reserved);
         OfferLimit limit;
+        String linkedVersion = null;
         if (isOwner) {
             limit = OfferLimit.blocked("Your business owns this listing.");
         } else if (requirementId != null) {
@@ -111,12 +112,13 @@ public class ListingService {
             if (!requirement.getBusiness().getId().equals(principal.businessId())) {
                 throw new ForbiddenException("Only your own requirements can be linked.");
             }
-            limit = OfferLimit.calculate(calendar.day(), listing, available, requirement,
-                    RequirementDemand.load(requirementRepository, requirement), null);
+            var demand = RequirementDemand.load(requirementRepository, requirement);
+            linkedVersion = requirement.getUpdatedAt() + "|" + demand.outstanding().toPlainString();
+            limit = OfferLimit.calculate(calendar.day(), listing, available, requirement, demand, null);
         } else {
             limit = OfferLimit.calculate(calendar.day(), listing, available, null, null, null);
         }
-        return ListingResponse.from(calendar.day(), listing, reserved, limit.maximum(), limit.reason());
+        return ListingResponse.from(calendar.day(), listing, reserved, limit.maximum(), limit.reason(), linkedVersion);
     }
 
     @Transactional

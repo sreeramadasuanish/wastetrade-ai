@@ -204,6 +204,11 @@ public class OfferService {
                 latest.getBuyerBusiness().getId(),
                 latest.getBuyerBusiness().getName(),
                 latest.getRequirement() == null ? null : latest.getRequirement().getId(),
+                latest.getStatus() == OfferStatus.ACCEPTED
+                        ? dealRepository.findByOfferId(latest.getId()).map(Deal::getStatus).orElse(null) : null,
+                latest.getListing().getRevision(),
+                latest.getRequirement() != null && principal.businessId().equals(latest.getBuyerBusiness().getId())
+                        ? latest.getRequirement().getUpdatedAt() : null,
                 revisions
         );
     }
@@ -355,7 +360,7 @@ public class OfferService {
                 .orElseThrow(() -> new ResourceNotFoundException("Offer not found."));
     }
 
-    private void requireParticipant(Offer offer, AuthenticatedUser principal) {
+    void requireParticipant(Offer offer, AuthenticatedUser principal) {
         UUID myBiz = principal.businessId();
         boolean isSupplier = offer.getListing().getBusiness().getId().equals(myBiz);
         boolean isBuyer = offer.getBuyerBusiness().getId().equals(myBiz);
@@ -388,7 +393,7 @@ public class OfferService {
         return listing.availableQuantity(sumReserved(listing.getId()));
     }
 
-    private OfferLimit limit(Offer offer, BigDecimal available, RequirementDemand demand) {
+    OfferLimit limit(Offer offer, BigDecimal available, RequirementDemand demand) {
         var r = offer.getRequirement();
         if (offer.getStatus() != OfferStatus.PENDING) return OfferLimit.blocked(null);
         if (r != null && !r.getBusiness().getId().equals(offer.getBuyerBusiness().getId())) {

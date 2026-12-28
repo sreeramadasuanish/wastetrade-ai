@@ -1,5 +1,6 @@
 package com.example.SARVAM_AI_HACK.dto.offer;
 
+import com.example.SARVAM_AI_HACK.entity.DealStatus;
 import com.example.SARVAM_AI_HACK.entity.ListingStatus;
 import com.example.SARVAM_AI_HACK.entity.MaterialUnit;
 
@@ -17,6 +18,9 @@ public record OfferHistoryResponse(
         UUID buyerBusinessId,
         String buyerBusinessName,
         UUID requirementId,
+        DealStatus dealStatus,
+        long listingRevision,
+        java.time.Instant ownRequirementUpdatedAt,
         List<OfferResponse> revisions
 ) {
 }

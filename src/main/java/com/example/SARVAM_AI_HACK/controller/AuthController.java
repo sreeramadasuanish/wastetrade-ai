@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AuthController {
 
+    private final SessionSettings settings;
     private final AuthService authService;
 
     @PostMapping("/register")
@@ -29,7 +30,7 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<SessionResponse> login(@Valid @RequestBody LoginRequest request) {
-        return ResponseEntity.ok(authService.login(request));
+        return settings.response(authService.login(request));
     }
 
     @PostMapping("/logout")

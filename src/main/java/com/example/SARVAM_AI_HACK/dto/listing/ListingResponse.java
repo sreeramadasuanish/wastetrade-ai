@@ -40,14 +40,15 @@ public record ListingResponse(
         Instant updatedAt,
         long revision,
         String maxOfferQuantity,
-        String offerRestriction
+        String offerRestriction,
+        String linkedVersion
 ) {
     public static ListingResponse from(java.time.LocalDate today, WasteListing listing, BigDecimal reservedQuantity) {
-        return from(today, listing, reservedQuantity, null, null);
+        return from(today, listing, reservedQuantity, null, null, null);
     }
 
     public static ListingResponse from(java.time.LocalDate today, WasteListing listing, BigDecimal reservedQuantity,
-                                       BigDecimal maximum, String restriction) {
+                                       BigDecimal maximum, String restriction, String linkedVersion) {
         BigDecimal remaining = listing.getRemainingQuantity().setScale(3, RoundingMode.HALF_UP);
         BigDecimal reserved = (reservedQuantity == null ? BigDecimal.ZERO : reservedQuantity)
                 .setScale(3, RoundingMode.HALF_UP);
@@ -82,7 +83,7 @@ public record ListingResponse(
                 listing.getUpdatedAt(),
                 listing.getRevision(),
                 (maximum == null ? available : maximum).toPlainString(),
-                restriction
+                restriction, linkedVersion
         );
     }
 

@@ -1,0 +1,354 @@
+import { useDecision } from '../context/DecisionDialog';
+import {createContext,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {useLocation,useNavigate} from 'react-router-dom';
+import {startRecording} from '../services/recording';
+import {transcribeAudio} from '../services/aiService';
+import {MessageCircle,Minus,Mic,Send,X} from 'lucide-react';
+import {useReading} from '../context/ReadingContext';
+import {getStoredToken,extractErrorMessage} from '../services/api';
+import {claimMedia,releaseMedia} from '../services/mediaOwner';
+import {capture,connect,createSession,destination,revoke,type Answer} from '../services/voiceService';
+import type {DraftResponse,DraftTargetType} from '../types/ai';
+import {Button} from './Button';
+import {fieldInputClass} from './FormField';
+
+const Draft=createContext<{draft?:DraftResponse;clear:()=>void}>({clear:()=>{}});
+const newPath=(target:DraftTargetType)=>target==='LISTING'?'/listings/new':'/requirements/new';
+
+function Fields({draft}:{draft:DraftResponse}) {
+  return <div className="space-y-1 break-words text-sm">
+    <strong>{draft.targetType} · Unsaved preview</strong>
+    {draft.suggestedFields.map(key=><p key={key}>{key} · {String(draft[key as keyof DraftResponse]??'')}</p>)}
+    {draft.warnings.map((w,i)=><p key={i}>{w}</p>)}
+  </div>;
+}
+
+export function VoiceDraftReview({target,apply}:{target:DraftTargetType;apply:(draft:DraftResponse)=>void}) {
+  const ask=useDecision();
+  const {draft,clear}=useContext(Draft);
+  const {pathname}=useLocation();
+  if(!draft || draft.targetType!==target || pathname!==newPath(target))return null;
+  return <section aria-label="Review voice draft" className="space-y-2 rounded-xl bg-white p-3">
+    <Fields draft={draft}/>
+    <Button onClick={async ()=>{
+      if(await ask({title:'Apply these suggestions?',message:'Matching fields will be replaced. Nothing will be saved.',confirm:'Apply suggestions'})){
+        apply(draft);clear();
+      }
+    }}>Apply reviewed fields</Button>
+    <Button variant="ghost" onClick={clear}>Discard preview</Button>
+  </section>;
+}
+
+type Phase='Off'|'Connecting'|'Ready'|'Microphone access'|'Listening'|'Processing'|'Speaking'|'Paused';
+type Turn={id:number;question:string;answer:Answer;at:string};
+
+export function VoiceShell({children}:{children:ReactNode}) {
+  const {chat,voice,speech}=useReading();
+  const [draft,setDraft]=useState<DraftResponse>();
+  return <Draft.Provider value={{draft:chat||voice?draft:undefined,clear:()=>setDraft(undefined)}}>
+    {children}
+    <Assistant speech={speech} transfer={setDraft}/>
+  </Draft.Provider>;
+}
+
+function Assistant({speech,transfer}:{speech:boolean;transfer:(value?:DraftResponse)=>void}) {
+  const ask=useDecision();
+  const navigate=useNavigate();
+  const dialog=useRef<HTMLDialogElement>(null);
+  const {voice,chat,availability}=useReading();
+  const [phase,setPhase]=useState<Phase>('Off');
+  const recorded=useRef(false);
+  const finish=useRef<(()=>File|undefined)|null>(null);
+  const [seconds,setSeconds]=useState(0);
+  const timer=useRef<number|undefined>(undefined);
+  const [question,setQuestion]=useState('');
+  const [turns,setTurns]=useState<Turn[]>([]);
+  const [pending,setPending]=useState('');
+  const [error,setError]=useState('');
+
+  const muteRef=useRef(!speech || !voice);
+  const socket=useRef<WebSocket|null>(null);
+  const generation=useRef(0);
+  const turn=useRef(0);
+  const active=useRef(0);
+  const session=useRef('');
+  const expiry=useRef<number|undefined>(undefined);
+  const deadline=useRef<number|undefined>(undefined);
+  const recording=useRef<AbortController|null>(null);
+  const player=useRef<HTMLAudioElement|null>(null);
+  const last=useRef('');
+  const launcher=useRef<HTMLButtonElement>(null);
+  const scroll=useRef<HTMLDivElement>(null);
+  const owner=useRef(getStoredToken());
+  const audioExpected=useRef(false);
+  const ready=phase==='Ready'||phase==='Off';
+  const busy=!ready && phase!=='Paused';
+
+  function stopMedia(){
+    clearInterval(timer.current);finish.current=null;
+    recording.current?.abort();recording.current=null;
+    const current=player.current;
+    if(current){
+      current.onended=current.onerror=null;
+      current.pause();URL.revokeObjectURL(current.src);player.current=null;
+    }
+    releaseMedia(interrupt);
+  }
+  function cancel(){
+    if(active.current && socket.current?.readyState===WebSocket.OPEN)
+      socket.current.send(JSON.stringify({type:'cancel',id:active.current}));
+    active.current=0;audioExpected.current=false;
+    stopMedia();setPending('');
+    setPhase(socket.current?.readyState===WebSocket.OPEN?'Ready':'Off');
+  }
+  const interrupt=useRef(cancel).current;
+  function end(message=''){
+    generation.current++;
+    window.clearTimeout(expiry.current);
+    window.clearTimeout(deadline.current);
+    const ws=socket.current;
+    socket.current=null;
+    // Closing an established socket already revokes its session on the server.
+    if(session.current && owner.current===getStoredToken() && (!ws || ws.readyState===WebSocket.CONNECTING))revoke(session.current);
+    ws?.close();
+    session.current='';turn.current=0;active.current=0;last.current='';audioExpected.current=false;
+    stopMedia();recorded.current=false;transfer(undefined);
+    setPhase('Off');setError(message);setTurns([]);setPending('');setQuestion('');
+  }
+  // Keep an already-open dialog and keyboard focus while capabilities resolve.
+  useLayoutEffect(()=>{
+
+    if(!chat && !voice)end();
+  },[chat,voice,speech]);
+  function pause(){
+    if(!socket.current){if(recording.current)cancel();return;}
+    if(socket.current.readyState!==WebSocket.OPEN){end();return;}
+    cancel();setPhase('Paused');
+  }
+  useLayoutEffect(()=>{
+    const background=()=>{if(document.hidden)pause();else if(dialog.current?.open)setPhase(p=>p==='Paused'?'Ready':p);};
+    const changed=()=>{if(owner.current!==getStoredToken())end();};
+    const away=()=>end();
+    const offline=()=>end('Connection lost. Start a new session when online.');
+    window.addEventListener('offline',offline);
+    document.addEventListener('visibilitychange',background);
+    window.addEventListener('storage',changed);
+    window.addEventListener('pagehide',away);
+    return ()=>{
+      document.removeEventListener('visibilitychange',background);
+      window.removeEventListener('storage',changed);
+      window.removeEventListener('pagehide',away);
+      window.removeEventListener('offline',offline);
+      end();
+    };
+  },[]);
+  // A silent socket can outlive server cleanup. Stop capture locally even without a close frame.
+  useLayoutEffect(()=>{
+    const ms=phase==='Connecting'?15000:phase==='Microphone access'?30000:phase==='Listening'?(voice?25000:32000):
+      phase==='Processing'?55000:phase==='Speaking'?45000:0;
+    if(ms)deadline.current=window.setTimeout(()=>end('Session timed out. Start again or use the page directly.'),ms);
+    return ()=>window.clearTimeout(deadline.current);
+  },[phase]);
+  useEffect(()=>{scroll.current?.scrollTo(0,scroll.current.scrollHeight);},[turns,pending,error,phase]);
+
+  function play(data:ArrayBuffer){
+    if(!audioExpected.current || muteRef.current || document.hidden || !dialog.current?.open)return;
+    audioExpected.current=false;
+    claimMedia(interrupt);
+    const sound=new Audio(URL.createObjectURL(new Blob([data],{type:'audio/wav'})));
+    player.current=sound;
+    setPhase('Speaking');
+    sound.onended=()=>cancel();
+    const failed=()=>{
+      if(player.current===sound){cancel();setError('Playback unavailable. Read the answer below.');}
+    };
+    sound.onerror=failed;
+    void sound.play().catch(failed);
+  }
+
+  function submit(text?:string){
+    if(!ready || text==='' || !dialog.current?.open)return;
+    muteRef.current=!speech || (!!text && !recorded.current);
+    recorded.current=false;
+    if(socket.current?.readyState===WebSocket.OPEN){if(text)send(text);else void listen();}
+    else void start(text);
+  }
+  async function start(first?:string){
+    const run=++generation.current;
+    setError('');setPhase('Connecting');
+    try {
+      const ticket=await createSession('en-IN');
+      if(generation.current!==run || getStoredToken()!==owner.current || document.hidden || !dialog.current?.open){
+        if(owner.current===getStoredToken())revoke(ticket.id);
+        if(generation.current===run)end();
+        return;
+      }
+      session.current=ticket.id;
+      const remaining=Date.parse(ticket.expires)-Date.now();
+      if(!(remaining>0)){end('Session expired. Start again.');return;}
+      expiry.current=window.setTimeout(()=>end('Session expired. Start again.'),remaining);
+      const ws=connect(ticket.ticket);
+      socket.current=ws;
+      ws.onerror=()=>{if(socket.current===ws)end('Connection failed. Start again or continue manually.');};
+      ws.onclose=()=>{if(socket.current===ws)end('Session ended or disconnected. Start again when ready.');};
+      ws.onmessage=e=>{
+        if(ws!==socket.current || owner.current!==getStoredToken())return;
+        if(e.data instanceof ArrayBuffer){play(e.data);return;}
+        const data=JSON.parse(e.data);
+        if(data.type==='ready'){
+          if(!dialog.current?.open || document.hidden){end();return;}
+          if(first)send(first);else void listen();
+          return;
+        }
+        if(data.id!==active.current || !active.current)return;
+        if(data.type==='listen'){setPhase('Listening');return;}
+        stopMedia();
+        if(data.type==='processing'){
+          setPhase('Processing');setPending(data.text);last.current=data.text;
+        }else if(data.type==='answer'){
+          setTurns(items=>[...items.slice(-9),{id:data.id,question:last.current,answer:data.answer,at:data.at}]);
+          setPending('');active.current=0;setPhase('Ready');
+          audioExpected.current=data.audio && !muteRef.current;
+          if(!data.audio && !muteRef.current)setError('Speech unavailable. The text answer is below.');
+        }else{
+          cancel();setError(data.code==='AI_RATE_LIMITED'?'Please wait a moment before trying again.':
+            data.code==='AI_UNAVAILABLE'?'Sarvam is unavailable right now. Try again later.':'Could not verify an answer. Retry or use the page directly.');
+          if(last.current)setQuestion(last.current);
+        }
+      };
+    }catch(err){if(run===generation.current)end(extractErrorMessage(err));}
+  }
+
+  function send(text?:string){
+    if(!socket.current || socket.current.readyState!==WebSocket.OPEN || active.current)return;
+    setError('');audioExpected.current=false;
+    active.current=++turn.current;
+    last.current=text||'';
+    socket.current.send(JSON.stringify({id:turn.current,type:text?'ask':'listen',text,speak:!muteRef.current}));
+    setPhase(text?'Processing':'Connecting');
+    if(text){setPending(text);setQuestion('');}
+  }
+  const listening=useRef(false);
+  useLayoutEffect(()=>{listening.current=phase==='Listening';},[phase]);
+  async function listen(){
+    if(!voice)return;
+    claimMedia(interrupt);
+    setPhase('Microphone access');setError('');
+    const controller=new AbortController();
+    recording.current=controller;
+    try{
+      await capture(controller.signal,bytes=>{
+        const ws=socket.current;
+        if(ws?.readyState===WebSocket.OPEN && listening.current){
+          if(ws.bufferedAmount>64000){cancel();setError('Connection too slow. Try typing.');}
+          else ws.send(bytes);
+        }
+      });
+      if(!controller.signal.aborted)send();
+    }catch{
+      if(!controller.signal.aborted){cancel();setError('Microphone unavailable or permission denied. Type a question or try again.');}
+    }
+  }
+
+  async function recordQuestion(){
+    const controller=new AbortController();
+    claimMedia(interrupt);recording.current=controller;last.current='';
+    setError('');setPhase('Microphone access');setSeconds(0);
+    try{
+      const clip=await startRecording(controller.signal,finishQuestion);
+      if(controller.signal.aborted)return;
+      finish.current=clip;
+      setPhase('Listening');
+      timer.current=window.setInterval(()=>setSeconds(n=>n+1),1000);
+    }catch{
+      if(!controller.signal.aborted){cancel();setError('Microphone unavailable or permission denied. You can type instead.');}
+    }
+  }
+  async function finishQuestion(){
+    if(!finish.current)return;
+    const file=finish.current();
+    stopMedia();
+    if(!file){cancel();setError('No audio captured. Try recording again.');return;}
+    const controller=new AbortController();
+    recording.current=controller;
+    setPhase('Processing');
+    try{
+      const transcript=await transcribeAudio(file,file.name,'unknown',controller.signal);
+      if(controller.signal.aborted || owner.current!==getStoredToken())return;
+      if(!transcript.transcript.trim() || transcript.transcript.length>600)setError('Record a clear, shorter question or type instead.');
+      else{recorded.current=true;setQuestion(transcript.transcript.trim());}
+    }catch(e){if(!controller.signal.aborted)setError(extractErrorMessage(e));}
+    finally{if(!controller.signal.aborted)cancel();}
+  }
+  async function go(path:string,preview?:DraftResponse){
+    if(!preview&&!destination(path))return;
+    if(preview && !await ask({title:'Review in editor?',message:'Take this unsaved preview to the editor for review.',cancel:'Keep preview',confirm:'Open editor'}))return;
+    if(preview)transfer(preview);
+    dialog.current?.close();
+    navigate(path);
+  }
+  const prompts=['My stock','Find copper','My matches','How do I sell?'];
+  const busyLabel=phase==='Microphone access'?'Waiting for microphone…':phase==='Listening'?'Listening…':
+    phase==='Speaking'?'Playing reply…':phase==='Connecting'?'Connecting…':recording.current?'Transcribing…':'Thinking…';
+  return <>
+    <button type="button" ref={launcher} aria-label="AI Assistant" aria-haspopup="dialog"
+      onClick={()=>{dialog.current?.showModal();if(phase==='Paused')setPhase('Ready');}}
+      className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-30 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-forest px-4 text-sm font-semibold text-white shadow-lg focus-visible:ring-2">
+      <MessageCircle size={21} aria-hidden/>AI Assistant
+    </button>
+    <dialog ref={dialog} aria-labelledby="voice-title" onClose={()=>{pause();launcher.current?.focus();}}
+      className="fixed inset-0 m-auto h-[min(92dvh,42rem)] max-h-[96dvh] w-[min(96vw,26rem)] max-w-[96vw] overflow-hidden rounded-2xl bg-white p-0 text-ink shadow-xl backdrop:bg-ink/30 sm:ml-auto sm:mr-6">
+      <div className="flex h-full min-h-0 flex-col text-sm">
+        <header className="flex shrink-0 items-center gap-1 bg-forest p-3 text-white">
+          <div className="min-w-0 flex-1 pl-1">
+            <h2 id="voice-title" className="font-semibold">WasteTrade Assistant</h2>
+            <p className="text-xs text-mint">Powered by Sarvam AI</p>
+          </div>
+          <button type="button" className="grid size-11 place-items-center rounded-full hover:bg-white/10" aria-label="Minimize assistant" onClick={()=>dialog.current?.close()}><Minus size={18}/></button>
+          <button type="button" className="grid size-11 place-items-center rounded-full hover:bg-white/10" aria-label="Close assistant" onClick={()=>{end();dialog.current?.close();}}><X size={18}/></button>
+        </header>
+        <div ref={scroll} role="log" aria-label="Conversation" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-canvas p-4 [overflow-wrap:anywhere]">
+          <div className="mr-6 rounded-2xl rounded-bl-sm bg-white p-3 shadow-sm">Hi! I can help you find materials, check trades or prepare a draft. What do you need?</div>
+          {!chat && !voice ? <p role="status">{availability==='loading'?'Checking chat availability…':'Chat is currently unavailable. You can still browse and manage trades directly.'}</p> :
+          !turns.length && !pending && <div className="flex flex-wrap gap-2" aria-label="Suggested questions">
+            {prompts.map(prompt=><button key={prompt} type="button" className="min-h-11 rounded-full border border-emerald/40 bg-mint/50 px-3 font-medium text-forest" disabled={!ready} onClick={()=>submit(prompt)}>{prompt}</button>)}
+          </div>}
+          {turns.map(t=><article key={t.id} className="space-y-2">
+            <p className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-forest p-3 text-white">{t.question}</p>
+            <div className="mr-4 space-y-2 rounded-2xl rounded-bl-sm bg-white p-3 shadow-sm">
+              <p>{t.answer.message}</p>
+              {t.answer.cards.map((card,i)=><div key={i} className="rounded-lg bg-mint/60 p-2">
+                <p>{card.text}</p>
+                {destination(card.path)&&<Button variant="ghost" disabled={busy} onClick={()=>go(card.path)}>Open {card.path.split(/[/?]/)[1]}</Button>}
+              </div>)}
+              {t.answer.draft&&<><Fields draft={t.answer.draft}/>
+                <Button variant="secondary" disabled={busy} onClick={()=>go(newPath(t.answer.draft!.targetType),t.answer.draft)}>Review in editor</Button></>}
+              <small className="text-secondary">As of {new Date(t.at).toLocaleTimeString()}</small>
+            </div>
+          </article>)}
+          {pending&&<p className="ml-auto w-fit max-w-[88%] rounded-2xl bg-forest p-3 text-white">{pending}</p>}
+          {busy && <p role="status" className="font-medium text-forest motion-safe:animate-pulse">{busyLabel} {phase==='Listening'&&!voice&&seconds+' s'}</p>}
+          {error&&<p role="alert" className="text-error">{error}</p>}
+          {ready && error && last.current && <Button variant="secondary" onClick={()=>submit(last.current)}>Retry</Button>}
+        </div>
+        {(chat || voice) && <div className="shrink-0 border-t border-border-subtle p-3">
+          <form className="flex items-center gap-2" onSubmit={e=>{e.preventDefault();submit(question.trim());}}>
+            <input className={fieldInputClass+' min-w-0 flex-1 rounded-full'} aria-label="Ask a question" maxLength={600} placeholder="Ask a question…" autoComplete="off"
+              value={question} onChange={e=>{setQuestion(e.target.value);setError('');}} disabled={!ready}/>
+            {ready?<><button type="button" aria-label={voice?'Use microphone':'Record question'} disabled={!!question.trim()}
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-mint text-forest disabled:opacity-40"
+              onClick={()=>voice?submit():recordQuestion()}><Mic size={19}/></button>
+              <button className="grid size-11 shrink-0 place-items-center rounded-full bg-forest text-white disabled:opacity-40" type="submit" aria-label="Send" disabled={!question.trim()}><Send size={18}/></button></>:
+              <>{phase==='Listening'&&!voice&&<Button onClick={finishQuestion}>Stop</Button>}
+              <Button variant="secondary" onClick={()=>{if(phase==='Connecting'&&!active.current)end();else cancel();}}>Interrupt</Button></>}
+          </form>
+          {ready && recorded.current && <p className="mt-1 text-xs text-secondary">Review your recording before sending.{speech?' The reply will play aloud.':''}</p>}
+          <details className="mt-2 text-xs text-secondary">
+            <summary className="cursor-pointer">Privacy and voice</summary>
+            <p className="mt-1">Sarvam processes questions and audio. Avoid sensitive details. {voice?'The microphone uses Voice Agents for one turn.':'Record a short question to transcribe and edit before sending.'} Closing clears this conversation.</p>
+          </details>
+        </div>}
+      </div>
+    </dialog>
+  </>;
+}

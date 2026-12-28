@@ -23,19 +23,20 @@ export async function verifyRendering({browser,ui,api,tokens,call,listing,supply
   if(new URL(owner.url()).pathname.endsWith('/edit')){
     await owner.fill('#lst-qty','88');
     await owner.locator('#lst-qty').focus();
-    owner.once('dialog',dialog=>dialog.dismiss());
     await owner.getByRole('link',{name:/Dashboard/}).first().click();
+    await owner.getByRole('button',{name:'Continue editing'}).click();
     assert.ok(owner.url().endsWith('/listings/'+stock.id+'/edit'));
     assert.equal(await owner.evaluate(()=>document.activeElement.getAttribute('href')),'/dashboard');
     await owner.getByRole('link',{name:/Dashboard/}).first().click().catch(()=>{});
+    await owner.getByRole('button',{name:'Continue editing'}).click();
     await owner.locator('#lst-qty').waitFor();
     assert.equal(await owner.inputValue('#lst-qty'),'88');
 
     console.log('PASS route leave prompt preserves draft and keyboard focus');
   const fresh=await open('supplier','/listings/new');
   await fresh.fill('#lst-material','Unsaved copper');
-  fresh.once('dialog',dialog=>dialog.dismiss());
   await fresh.getByRole('link',{name:/Dashboard/}).first().click();
+  await fresh.getByRole('button',{name:'Continue editing'}).click();
   assert.ok(new URL(fresh.url()).pathname==='/listings/new');
   assert.equal(await fresh.inputValue('#lst-material'),'Unsaved copper');
   console.log('PASS new draft prompt preserves unsaved text');
@@ -106,8 +107,8 @@ export async function verifyRendering({browser,ui,api,tokens,call,listing,supply
   await seller.route('**/api/v1/offers/'+delayed.id+'/counter',async route=>{await waitGate;await route.continue();});
   await seller.getByRole('button',{name:'Send counteroffer'}).click();
   await wait(120);
-  seller.once('dialog',dialog=>dialog.accept());
   await seller.getByRole('link',{name:/Dashboard/}).first().click();
+  await seller.getByRole('button',{name:'Discard & leave'}).click();
   release();
   await seller.waitForURL('**/dashboard');
   await wait(350);

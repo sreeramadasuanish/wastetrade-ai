@@ -38,9 +38,15 @@ public class AiService {
             "mr-IN", "od-IN", "pa-IN", "ta-IN", "te-IN"
     );
 
-    private static final Set<String> ALLOWED_AUDIO_PREFIXES = Set.of(
-            "audio/", "video/webm", "application/ogg"
-    );
+    private static final java.util.Map<String,String> AUDIO_TYPES = java.util.Map.ofEntries(
+            java.util.Map.entry("audio/wav","wav"), java.util.Map.entry("audio/x-wav","wav"),
+            java.util.Map.entry("audio/wave","wav"), java.util.Map.entry("audio/mpeg","mp3"),
+            java.util.Map.entry("audio/mp3","mp3"), java.util.Map.entry("audio/webm","webm"),
+            java.util.Map.entry("video/webm","webm"), java.util.Map.entry("audio/ogg","ogg"),
+            java.util.Map.entry("application/ogg","ogg"), java.util.Map.entry("audio/aac","aac"),
+            java.util.Map.entry("audio/flac","flac"), java.util.Map.entry("audio/x-flac","flac"),
+            java.util.Map.entry("audio/m4a","m4a"), java.util.Map.entry("audio/x-m4a","m4a"),
+            java.util.Map.entry("audio/mp4","m4a"));
 
     public static final int DRAFT_MAX_TOKENS = 4096;
     public static final int EXPLAIN_MAX_TOKENS = 2048;
@@ -60,8 +66,11 @@ public class AiService {
         String contentType = audio.getContentType() == null
                 ? ""
                 : audio.getContentType().trim().toLowerCase(Locale.ROOT);
-        boolean allowed = ALLOWED_AUDIO_PREFIXES.stream().anyMatch(contentType::startsWith);
-        if (!contentType.isEmpty() && !allowed) {
+        String lang = languageCode == null || languageCode.isBlank() ? "unknown" : languageCode.trim();
+        if (!"unknown".equals(lang) && !SUPPORTED_TRANSLATE_TARGET_CODES.contains(lang))
+            throw new BadRequestException("Choose a supported speaking language or automatic detection.");
+        String extension = AUDIO_TYPES.get(contentType.split(";",2)[0].trim());
+        if (extension == null) {
             throw new BadRequestException("Unsupported audio format. Use WAV, MP3, WebM, OGG, M4A, or FLAC.");
         }
 
@@ -72,7 +81,7 @@ public class AiService {
             throw new BadRequestException("Could not read the uploaded audio file.");
         }
 
-        SarvamClient.SttResult result = sarvamClient.transcribe(bytes, audio.getOriginalFilename(), languageCode);
+        SarvamClient.SttResult result = sarvamClient.transcribe(bytes, "recording."+extension, lang);
         List<String> warnings = new ArrayList<>();
         if (result.transcript().isBlank()) {
             warnings.add("No speech was detected in the recording. Please try again or type manually.");
@@ -92,11 +101,17 @@ public class AiService {
             throw new BadRequestException("Source and target languages must be different.");
         }
 
-        SarvamClient.TranslateResult result = sarvamClient.translate(request.text().trim(), source, target);
+        String input = request.text().trim();
+        boolean indirect = !source.equals("auto") && !source.equals("en-IN") && !target.equals("en-IN");
+        if (indirect) {
+            input = sarvamClient.translate(input, source, "en-IN").translatedText();
+            if (input.length()>1000) throw new BadRequestException("Shorten the description before translating.");
+        }
+        SarvamClient.TranslateResult result = sarvamClient.translate(input, indirect ? "en-IN" : source, target);
         return new TranslateResponse(
                 request.text().trim(),
                 result.translatedText(),
-                result.sourceLanguageCode(),
+                indirect ? source : result.sourceLanguageCode(),
                 target
         );
     }
@@ -115,7 +130,7 @@ public class AiService {
                 maxPrice: positive decimal number string (INR, for REQUIREMENT only) or null
                 quality: one of A, B, C or null
                 location: city/state/address string or null
-                description: clean concise description or null
+                description: optional concise material notes for review, or null. Omit private instructions and contact details.
                 Rules:
                 - If target type is REQUIREMENT and user gives a single price per unit, set maxPrice to that value and leave minPrice null.
                 - Leave any unknown or ambiguous field as null. Do not invent values.
@@ -139,11 +154,15 @@ public class AiService {
                 options, EXPLAIN_MAX_TOKENS).trim();
         if (!match.equals(matchingService.findPair(request.requirementId(), request.listingId(), principal)))
             throw new com.example.SARVAM_AI_HACK.exception.ConflictException("Match changed. Review the latest dates and terms.");
-        String details = factors.stream().sorted(java.util.Comparator.comparing(f -> !f.key().equals(selected)))
+        return new ExplanationResponse(request.requirementId(), request.listingId(), match.score(),
+                explanation(match, selected), match);
+    }
+
+    static String explanation(MatchResponse match, String selected) {
+        String details = match.factors().stream().sorted(java.util.Comparator.comparing(f -> !f.key().equals(selected)))
                 .map(f -> f.label() + " — " + f.detail())
                 .collect(java.util.stream.Collectors.joining(". "));
-        return new ExplanationResponse(request.requirementId(), request.listingId(), match.score(),
-                "Match score " + match.score() + "/100. " + details + ".", match);
+        return "Match score " + match.score() + "/100. " + details + ".";
     }
 
     DraftResponse parseAndValidateDraft(String targetType, String rawContent) {

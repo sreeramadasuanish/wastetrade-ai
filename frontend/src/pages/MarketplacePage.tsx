@@ -12,7 +12,6 @@ import {
   Pagination,
 
 } from '../components';
-import { useAuth } from '../context/AuthContext';
 import { extractErrorMessage } from '../services/api';
 import { searchMarketplace } from '../services/marketplaceService';
 import { useInventoryQuery } from '../components/FilterBar';
@@ -20,7 +19,6 @@ import type { PageResponse } from '../types/api';
 import type { ListingSummary, MarketplaceQuery } from '../types/marketplace';
 
 export function MarketplacePage() {
-  const { user } = useAuth();
   const { query: appliedQuery, setPage, setParams } = useInventoryQuery();
   const [data, setData] = useState<PageResponse<ListingSummary> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -115,7 +113,6 @@ export function MarketplacePage() {
               <MaterialCard
                 key={listing.id}
                 listing={listing}
-                isOwnBusiness={user?.businessId === listing.businessId}
               />
             ))}
           </div>

@@ -64,6 +64,9 @@ export interface OfferResponse {
 }
 
 export interface OfferHistoryResponse {
+  listingRevision: number;
+  dealStatus?: DealStatus | null;
+  ownRequirementUpdatedAt?: string | null;
   currentOfferId: string;
   listingId: string;
   listingMaterial: string;

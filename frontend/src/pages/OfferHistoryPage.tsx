@@ -1,9 +1,12 @@
+import { ActionLink } from '../components/Button';
+import { NegotiationPanel } from '../components/NegotiationPanel';
+import { ReadingControls } from '../components/ReadingControls';
 import { DateRange } from '../components/BusinessDates';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead, demand } from '../services/live';
-import { useCurrentView, useDraftGuard } from '../services/viewLifecycle';
+import { useCurrentView } from '../services/viewLifecycle';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import {
   Button,
@@ -99,7 +102,9 @@ function Negotiation({ id }: {id: string}) {
   }, [latest, confirmation, error]);
   const canRespond = Boolean(latest?.canAccept || latest?.canCounter || latest?.canReject);
   const showCounterForm = counterId !== null;
-  const markCounterSaved = useDraftGuard(showCounterForm);
+  const previewVersion = JSON.stringify([history?.listingRevision, history?.dealStatus, history?.ownRequirementUpdatedAt,
+    latest?.id, latest?.status, latest?.availableQuantity, latest?.maxQuantity, latest?.reason, latest?.canCounter,
+    latest?.requiredFrom, latest?.requiredBy]);
   const enabledCounter = latest?.canCounter && counterId === latest.reviewToken && !error;
   const warnAndRefresh = async (err: unknown) => {
     setConfirmation(null);
@@ -109,7 +114,7 @@ function Negotiation({ id }: {id: string}) {
     await refreshView();
   };
 
-  const handleCounterSubmit = async (values: { quantity: string; pricePerUnit: string }) => {
+  const handleCounterSubmit = async (values: { quantity: string; pricePerUnit: string }, markCounterSaved: (path:string) => void) => {
     if (!latest || !enabledCounter || counterSubmitting) return;
     setCounterSubmitting(true);
     setCounterFieldErrors({});
@@ -119,10 +124,11 @@ function Negotiation({ id }: {id: string}) {
     try {
       const created = await counterOffer(latest.id, { ...values, reviewToken: latest.reviewToken });
       if (!currentView() || window.location.pathname !== routeAtSubmit) return;
-      markCounterSaved();
+      const destination = `/offers/${created.id}`;
+      markCounterSaved(destination);
       setCounterId(null);
       setFeedback('Counteroffer submitted.');
-      navigate(`/offers/${created.id}`, { replace: true, state });
+      navigate(destination, { replace: true, state });
     } catch (err) {
       if (!currentView()) return;
       setCounterFieldErrors(extractFieldErrors(err));
@@ -179,15 +185,9 @@ function Negotiation({ id }: {id: string}) {
         }
         action={
           <div className="flex flex-wrap gap-2">
-            <Link to={{pathname:"/offers", search:state?.returnSearch || ""}}>
-              <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>
-                Back to Offers
-              </Button>
-            </Link>
+            <ActionLink to={{pathname:"/offers", search:state?.returnSearch || ""}} variant="secondary"><ArrowLeft className="h-4 w-4" />Back to Offers</ActionLink>
             {history && (latest?.listingDiscoverable || history.supplierBusinessId === user?.businessId) && (
-              <Link to={`/listings/${history.listingId}`}>
-                <Button variant="secondary">View listing</Button>
-              </Link>
+              <ActionLink to={`/listings/${history.listingId}`} variant="secondary">View listing</ActionLink>
             )}
           </div>
         }
@@ -221,6 +221,8 @@ function Negotiation({ id }: {id: string}) {
 
       {!loading && history && latest && (
         <div className="space-y-6">
+          {!error && <NegotiationPanel context={{source:{offerId:latest.id}, version:previewVersion,
+            refresh:refreshView}} />}
           {/* Chronological revision list */}
           <Card className="space-y-4">
             <h2 className="text-lg font-semibold text-ink">Negotiation history</h2>
@@ -267,11 +269,10 @@ function Negotiation({ id }: {id: string}) {
                       </span>
                     </div>
 
+                    <ReadingControls source={{kind:'OFFER',id:rev.id,version:rev.createdAt+'|'+rev.status}} />
                     {rev.dealId && (
                       <div className="mt-3">
-                        <Link to={`/deals/${rev.dealId}`}>
-                          <Button variant="secondary">Open deal</Button>
-                        </Link>
+                        <ActionLink to={`/deals/${rev.dealId}`} variant="secondary">Open deal</ActionLink>
                       </div>
                     )}
                   </li>
@@ -306,6 +307,8 @@ function Negotiation({ id }: {id: string}) {
                 <div className="border-t border-border-subtle pt-4">
                   <h3 className="mb-3 text-sm font-semibold text-ink">Propose counteroffer terms</h3>
                   <OfferTermsForm
+                    assistant={{source:{offerId:latest.id},version:previewVersion,
+                      canCheckBudget:Boolean(history.requirementId && user?.businessId===history.buyerBusinessId),refresh:refreshView}}
                     unit={history.listingUnit}
                     disabled={!enabledCounter}
                     maxQuantity={latest.maxQuantity}

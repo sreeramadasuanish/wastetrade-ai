@@ -1,3 +1,4 @@
+import { switchTab, trapTab, useModal } from '../components/keyboard';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead, market } from '../services/live';
 import { useCallback, useState, type FormEvent } from 'react';
@@ -62,6 +63,7 @@ export function AdminPage() {
 
   const [pendingUser, setPendingUser] = useState<{ user: UserResponse; nextStatus: UserStatus } | null>(null);
   const [removalTarget, setRemovalTarget] = useState<ListingResponse | null>(null);
+  const removalDialog = useModal(Boolean(removalTarget));
   const [removalReason, setRemovalReason] = useState('');
   const [removalReasonError, setRemovalReasonError] = useState<string | null>(null);
 
@@ -243,7 +245,7 @@ export function AdminPage() {
       )}
 
       {/* Tabs */}
-      <div role="tablist" aria-label="Administration sections" className="flex flex-wrap gap-2">
+      <div role="tablist" onKeyDown={switchTab} aria-label="Administration sections" className="flex flex-wrap gap-2">
         {(['users', 'listings'] as AdminTab[]).map((key) => {
           const selected = tab === key;
           return (
@@ -251,9 +253,9 @@ export function AdminPage() {
               key={key}
               type="button"
               role="tab"
-              aria-selected={selected}
+              aria-selected={selected} tabIndex={selected?0:-1}
               onClick={() => setTab(key)}
-              className={`inline-flex min-h-[40px] items-center rounded-full border px-4 py-1.5 text-sm font-medium capitalize transition-colors cursor-pointer ${
+              className={`inline-flex min-h-11 items-center rounded-full border px-4 py-1.5 text-sm font-medium capitalize transition-colors cursor-pointer ${
                 selected
                   ? 'border-emerald/30 bg-mint text-forest'
                   : 'border-border-subtle bg-white text-secondary hover:bg-canvas hover:text-ink'
@@ -453,17 +455,12 @@ export function AdminPage() {
 
       {/* Remove listing dialog with required reason */}
       {removalTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
-          onClick={() => busyId !== removalTarget.id && setRemovalTarget(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="remove-listing-title"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-[12px] border border-border-subtle bg-white p-6 shadow-xl"
-          >
+        <dialog ref={removalDialog} aria-labelledby="remove-listing-title"
+          onKeyDown={trapTab}
+          onCancel={event=>{event.preventDefault(); if(busyId!==removalTarget.id)setRemovalTarget(null);}}
+          onClick={event=>{if(event.target===event.currentTarget && busyId!==removalTarget.id)setRemovalTarget(null);}}
+          className="m-auto max-h-[90dvh] w-[min(94vw,28rem)] overflow-y-auto rounded-xl bg-white text-ink shadow-xl backdrop:bg-ink/40">
+          <div className="p-6 [overflow-wrap:anywhere]">
             <h2 id="remove-listing-title" className="text-lg font-semibold text-ink">
               Remove listing from discovery
             </h2>
@@ -505,7 +502,7 @@ export function AdminPage() {
               </div>
             </form>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

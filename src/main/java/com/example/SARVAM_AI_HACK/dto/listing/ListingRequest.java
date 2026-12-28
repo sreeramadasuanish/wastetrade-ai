@@ -38,8 +38,7 @@ public record ListingRequest(
         @NotNull(message = "Quality grade is required.")
         QualityGrade quality,
 
-        @NotBlank(message = "Description is required.")
-        @Size(max = 4000, message = "Description must be at most 4000 characters.")
+        @Size(max = 4000, message = "Notes must be at most 4000 characters.")
         String description,
 
         @NotBlank(message = "Location is required.")
@@ -61,4 +60,8 @@ public record ListingRequest(
         DateInput availableFrom,
         DateInput availableUntil
 ) {
+    public ListingRequest {
+        // Keep the original non-null storage and response contract for optional notes.
+        if (description == null) description = "";
+    }
 }

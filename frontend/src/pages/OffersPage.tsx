@@ -1,8 +1,9 @@
+import { switchTab } from '../components/keyboard';
+import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead, negotiation } from '../services/live';
 import { useCallback, useState } from 'react';
 import { TradeFilters, useTradeQuery } from '../components/TradeFilters';
-import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import {
   Button,
@@ -103,7 +104,7 @@ export function OffersPage() {
 
       </div>
       <div
-        role="tablist"
+        role="tablist" onKeyDown={switchTab}
         aria-label="Filter offers"
         className="flex flex-wrap gap-2"
       >
@@ -114,9 +115,9 @@ export function OffersPage() {
               key={tab.value}
               type="button"
               role="tab"
-              aria-selected={selected}
+              aria-selected={selected} tabIndex={selected?0:-1}
               onClick={() => handleTabChange(tab.value)}
-              className={`inline-flex min-h-[40px] items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+              className={`inline-flex min-h-11 items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
                 selected
                   ? 'border-emerald/30 bg-mint text-forest'
                   : 'border-border-subtle bg-white text-secondary hover:bg-canvas hover:text-ink'
@@ -157,9 +158,7 @@ export function OffersPage() {
           <p className="text-sm text-secondary">
             {active ? 'See All history for past or unavailable offers.' : 'Try another direction or browse the marketplace.'}
           </p>
-          <Link to="/marketplace">
-            <Button variant="secondary">Browse marketplace</Button>
-          </Link>
+          <ActionLink to="/marketplace" variant="secondary">Browse marketplace</ActionLink>
         </Card>
       )}
 
@@ -202,13 +201,9 @@ export function OffersPage() {
 
                 <div className="flex shrink-0 flex-wrap gap-2">
                   {offer.dealId && (
-                    <Link to={`/deals/${offer.dealId}`}>
-                      <Button variant="secondary">View deal</Button>
-                    </Link>
+                    <ActionLink to={`/deals/${offer.dealId}`} variant="secondary">View deal</ActionLink>
                   )}
-                  <Link state={{returnSearch:params.toString()}} to={`/offers/${offer.id}`}>
-                    <Button>{offer.canAccept || offer.canCounter ? 'Respond' : 'View history'}</Button>
-                  </Link>
+                  <ActionLink state={{returnSearch:params.toString()}} to={`/offers/${offer.id}`} variant="primary">{offer.canAccept || offer.canCounter ? 'Respond' : 'View history'}</ActionLink>
                 </div>
               </Card>
             );

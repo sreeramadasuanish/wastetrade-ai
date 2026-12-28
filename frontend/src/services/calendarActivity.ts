@@ -26,11 +26,7 @@ export const activityStore = {
   dismiss:()=>publish([]),
 };
 
-export const calendarEnabled = import.meta.env.DEV && import.meta.env.VITE_CALENDAR_EVALUATION === 'true'
-  && import.meta.env.VITE_LIVE_EVALUATION === 'true';
-
 export function startCalendar(user:UserResponse, valid:()=>boolean, rollover:()=>void) {
-  if (!calendarEnabled) return;
   let previous:Snapshot | undefined;
   let timer:number | undefined;
   let day = '';

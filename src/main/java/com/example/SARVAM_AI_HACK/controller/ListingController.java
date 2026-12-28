@@ -10,6 +10,7 @@ import com.example.SARVAM_AI_HACK.service.ImageService;
 import com.example.SARVAM_AI_HACK.service.ListingService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import com.example.SARVAM_AI_HACK.service.EditorRecovery;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -26,15 +27,20 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ListingController {
 
+    private final EditorRecovery recovery;
     private final ListingService listingService;
 
     @PostMapping
     public ResponseEntity<ListingResponse> createDraft(
             @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestParam(required = false) UUID recoveryVersion,
+            @RequestParam(defaultValue = "false") boolean leaving,
             @Valid @RequestBody ListingRequest request
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(listingService.createDraft(principal, request));
+                .body(recovery.save(principal, "listing", null, recoveryVersion, leaving, request,
+                        () -> listingService.createDraft(principal, request), ListingResponse::id,
+                        savedId -> listingService.getListing(savedId, principal, null)));
     }
 
     @GetMapping("/mine")
@@ -60,9 +66,13 @@ public class ListingController {
     public ResponseEntity<ListingResponse> updateListing(
             @PathVariable UUID id,
             @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestParam(required = false) UUID recoveryVersion,
+            @RequestParam(defaultValue = "false") boolean leaving,
             @Valid @RequestBody ListingRequest request
     ) {
-        return ResponseEntity.ok(listingService.updateListing(id, principal, request));
+        return ResponseEntity.ok(recovery.save(principal, "listing", id, recoveryVersion, leaving, request,
+                () -> listingService.updateListing(id, principal, request), ListingResponse::id,
+                savedId -> listingService.getListing(savedId, principal, null)));
     }
 
     @PostMapping("/{id}/pause")

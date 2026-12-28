@@ -27,6 +27,7 @@ export function setStoredToken(token: string): void {
   try {
     window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
     window.sessionStorage.removeItem('wt.calendar.seen');
+    window.sessionStorage.removeItem('wt.reading.language');
   } catch {
     // Ignore storage errors in restricted browsing modes
   }
@@ -36,6 +37,7 @@ export function clearStoredToken(): void {
   try {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
     window.sessionStorage.removeItem('wt.calendar.seen');
+    window.sessionStorage.removeItem('wt.reading.language');
   } catch {
     // Ignore storage errors
   }

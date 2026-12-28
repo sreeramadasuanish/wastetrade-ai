@@ -9,6 +9,7 @@ import com.example.SARVAM_AI_HACK.service.RequirementService;
 import jakarta.validation.Valid;
 import com.example.SARVAM_AI_HACK.service.CalendarActivity;
 import lombok.RequiredArgsConstructor;
+import com.example.SARVAM_AI_HACK.service.EditorRecovery;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,15 +23,20 @@ import java.util.UUID;
 public class RequirementController {
 
     private final CalendarActivity activity;
+    private final EditorRecovery recovery;
     private final RequirementService requirementService;
 
     @PostMapping
     public ResponseEntity<RequirementResponse> createDraft(
             @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestParam(required = false) UUID recoveryVersion,
+            @RequestParam(defaultValue = "false") boolean leaving,
             @Valid @RequestBody RequirementRequest request
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(requirementService.createDraft(principal, request));
+                .body(recovery.save(principal, "requirement", null, recoveryVersion, leaving, request,
+                        () -> requirementService.createDraft(principal, request), RequirementResponse::id,
+                        savedId -> requirementService.getRequirement(savedId, principal)));
     }
 
     @GetMapping
@@ -56,9 +62,13 @@ public class RequirementController {
     public ResponseEntity<RequirementResponse> updateRequirement(
             @PathVariable UUID id,
             @AuthenticationPrincipal AuthenticatedUser principal,
+            @RequestParam(required = false) UUID recoveryVersion,
+            @RequestParam(defaultValue = "false") boolean leaving,
             @Valid @RequestBody RequirementRequest request
     ) {
-        return ResponseEntity.ok(requirementService.updateRequirement(id, principal, request));
+        return ResponseEntity.ok(recovery.save(principal, "requirement", id, recoveryVersion, leaving, request,
+                () -> requirementService.updateRequirement(id, principal, request), RequirementResponse::id,
+                savedId -> requirementService.getRequirement(savedId, principal)));
     }
 
     @PostMapping("/{id}/publish")

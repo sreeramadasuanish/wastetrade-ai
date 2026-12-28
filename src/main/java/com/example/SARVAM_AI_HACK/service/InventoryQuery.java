@@ -114,7 +114,9 @@ final class InventoryQuery {
     <T> Specification<T> filter(UUID owner) {
         return (root, query, cb) -> {
             List<Predicate> p = new ArrayList<>();
-            if (kind != Kind.MARKET) p.add(cb.equal(root.get("business").get("id"), Objects.requireNonNull(owner)));
+            var business = root.get("business").get("id");
+            Objects.requireNonNull(owner);
+            p.add(kind == Kind.MARKET ? cb.notEqual(business, owner) : cb.equal(business, owner));
             if (status != null) p.add(cb.equal(root.get("status"),status));
             if (unit != null) p.add(cb.equal(root.get("unit"),unit));
             if (category != null) p.add(cb.equal(root.get("category"),category));

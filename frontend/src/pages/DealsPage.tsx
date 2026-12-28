@@ -1,8 +1,8 @@
+import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead, trade } from '../services/live';
 import { useCallback, useState } from 'react';
 import { TradeFilters, useTradeQuery } from '../components/TradeFilters';
-import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import {
   Button,
@@ -108,9 +108,7 @@ export function DealsPage() {
           <p className="text-sm text-secondary">
             Try another status or clear your filters.
           </p>
-          <Link to="/offers">
-            <Button variant="secondary">View offers</Button>
-          </Link>
+          <ActionLink to="/offers" variant="secondary">View offers</ActionLink>
         </Card>
       )}
 
@@ -154,11 +152,7 @@ export function DealsPage() {
                   </p>
                 </div>
 
-                <Link state={{returnSearch:params.toString()}} to={`/deals/${deal.id}`} className="shrink-0">
-                  <Button variant={deal.status === 'CONFIRMED' ? 'primary' : 'secondary'}>
-                    View deal
-                  </Button>
-                </Link>
+                <ActionLink state={{returnSearch:params.toString()}} to={`/deals/${deal.id}`} className="shrink-0" variant={deal.status === 'CONFIRMED' ? 'primary' : 'secondary'}>View deal</ActionLink>
               </Card>
             );
           })}

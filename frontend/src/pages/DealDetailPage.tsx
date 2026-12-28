@@ -1,3 +1,5 @@
+import { ActionLink } from '../components/Button';
+import { ReadingControls } from '../components/ReadingControls';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
 import { useCallback, useState } from 'react';
@@ -101,15 +103,9 @@ function Trade({ id }: {id: string}) {
         description={deal ? `${deal.buyerBusinessName} ↔ ${deal.supplierBusinessName}` : undefined}
         action={
           <div className="flex flex-wrap gap-2">
-            <Link to={{pathname:"/deals", search:state?.returnSearch || ""}}>
-              <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>
-                Back to Deals
-              </Button>
-            </Link>
+            <ActionLink to={{pathname:"/deals", search:state?.returnSearch || ""}} variant="secondary"><ArrowLeft className="h-4 w-4" />Back to Deals</ActionLink>
             {deal && (
-              <Link to={`/offers/${deal.offerId}`}>
-                <Button variant="secondary">Negotiation history</Button>
-              </Link>
+              <ActionLink to={`/offers/${deal.offerId}`} variant="secondary">Negotiation history</ActionLink>
             )}
           </div>
         }
@@ -211,6 +207,7 @@ function Trade({ id }: {id: string}) {
                 <dd className="mt-1 text-ink">{formatDateTime(deal.updatedAt)}</dd>
               </div>
             </dl>
+            <ReadingControls source={{kind:'DEAL',id:deal.id,version:deal.updatedAt+'|'+deal.status}} />
 
             {!error && deal.status === 'CONFIRMED' && (
               <div className="flex flex-wrap gap-2 border-t border-border-subtle pt-4">
@@ -244,11 +241,7 @@ function Trade({ id }: {id: string}) {
                 </dd>
               </div>
             </dl>
-            {deal.listingDiscoverable && <Link to={`/listings/${deal.listingId}`} className="block">
-              <Button variant="secondary" className="w-full">
-                View listing
-              </Button>
-            </Link>}
+            {deal.listingDiscoverable && <ActionLink to={`/listings/${deal.listingId}`} variant="secondary" className="w-full">View listing</ActionLink>}
           </Card>
         </div>
       )}

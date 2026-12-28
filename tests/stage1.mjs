@@ -11,6 +11,17 @@ import { chromium } from '../target/stage1-browser/node_modules/playwright-core/
 
 import {cleanEnvironment,privateRoot,requireFree,verifyListener,verifyTarget,beginLedger} from './isolation.mjs';
 const local=cleanEnvironment(process.env);
+const ai6=process.argv.includes('--ai6');
+const s5=ai6 && process.argv.includes('--only=s5');
+const pres6=ai6 && (process.argv.includes('--only=pres6') || process.argv.includes('--only=s6'));
+const mode5=s5 && process.env.S5_CASES;
+const allOff=ai6 && process.argv.includes('--upgrade');
+const ai5=ai6 || process.argv.includes('--ai5');
+const ai4=ai5 || process.argv.includes('--ai4');
+const ai3=process.argv.includes('--ai3');
+const ai2=process.argv.includes('--ai2');
+const ai1=ai4 || ai3 || ai2 || process.argv.includes('--ai1');
+const aiFixture=ai6 ? await import('./ai6.mjs') : ai5 ? await import('./ai5.mjs') : ai4 ? await import('./ai4.mjs') : ai3 ? await import('./ai3.mjs') : ai2 ? await import('./ai2.mjs') : ai1 ? await import('./ai1.mjs') : null;
 const e1=process.argv.includes('--e1');
 const e7=process.argv.includes('--e7');
 const integrated=e7 && !process.argv.some(x=>x.startsWith('--load=') || ['--upgrade','--stage8'].includes(x));
@@ -18,13 +29,13 @@ const e6=process.argv.includes('--e6');
 const e5=process.argv.includes('--e5');
 const views=process.argv.includes('--e4-views');
 const e4=views || process.argv.includes('--e4');
-const boundary=integrated || e6 || process.argv.includes('--e3-clock');
+const boundary=ai4 || ai2 || integrated || e6 || process.argv.includes('--e3-clock');
 const e3=boundary || process.argv.includes('--e3');
 const e2=process.argv.includes('--e2');
 const upgrade=(e2||e7) && process.argv.includes('--upgrade');
 const loadMode=process.argv.find(x=>x.startsWith('--load='))?.slice(7);
 const dir = mkdtempSync(resolve('target/stage1-'));
-const offset = e7 && upgrade ? 101 : integrated ? (process.argv.includes('--races') ? 102 : process.argv.includes('--recovery') ? 103 : 100) : e6 ? 99 : e5 ? 98 : e4 ? 97 : e3 ? 96 : e2 ? (upgrade ? 95 : 94) : e1 ? 93 : loadMode ? (e7 && loadMode==='push' ? 104 : 1) : process.argv.includes('--stage8') ? Number(process.env.WT_STAGE8_PORT_OFFSET || 11) : process.argv.includes('--stage7') ? Number(process.env.WT_STAGE7_PORT_OFFSET || 2) : 0;
+const offset = ai6 ? (allOff?117:process.argv.some(x=>['--only=failure','--only=recovery'].includes(x))?118:116) : ai5 ? (process.argv.includes('--only=browser') || process.argv.includes('--only=deadlines')?115:114) : ai4 ? (process.argv.includes('--only=browser')?113:112) : ai3 ? (process.argv.includes('--only=workflow') ? 111 : 110) : ai2 ? (process.argv.includes('--only=off') ? 109 : 108) : ai1 ? (process.argv.includes('--only=trade') ? 106 : process.argv.includes('--only=off') ? 107 : 105) : e7 && upgrade ? 101 : integrated ? (process.argv.includes('--races') ? 102 : process.argv.includes('--recovery') ? 103 : 100) : e6 ? 99 : e5 ? 98 : e4 ? 97 : e3 ? 96 : e2 ? (upgrade ? 95 : 94) : e1 ? 93 : loadMode ? (e7 && loadMode==='push' ? 104 : 1) : process.argv.includes('--stage8') ? Number(process.env.WT_STAGE8_PORT_OFFSET || 11) : process.argv.includes('--stage7') ? Number(process.env.WT_STAGE7_PORT_OFFSET || 2) : 0;
 const host = '127.0.0.1', port = String(55487+offset), api = 'http://' + host + ':'+(18087+offset), ui = 'http://' + host + ':'+(5173+offset);
 const db = 'wt_' + randomUUID().replaceAll('-', '');
 const root=privateRoot(dir);
@@ -61,15 +72,17 @@ function verifyApi(){
 }
 const setTime=instant=>writeFileSync(dir+'/instant',instant);
 let running=false, browser, provider, restart;
-if(e3 || process.argv.includes('--stage3')){
+if(ai1 || e3 || process.argv.includes('--stage3')){
   const {createServer}=await import('node:http');
   provider=createServer((req,res)=>{
+    if(ai1) return aiFixture.provider(req,res);
     req.resume();
     provider.calls++;
     if(provider.hold){provider.hold(res);return;}
     res.writeHead(provider.fail?503:200,{'content-type':'application/json'});
     res.end(JSON.stringify({choices:[{message:{content:'Fixture explanation'}}]}));
   });
+  if(ai5)aiFixture.attach(provider);
   provider.calls=0;
   await new Promise(resolve=>provider.listen(0,host,resolve));
 }
@@ -88,17 +101,32 @@ try {
   sql('create extension pg_stat_statements');
   const jar=readdirSync('target').find(x=>/^SARVAM_AI_HACK-.*\.jar$/.test(x));
   assert.ok(jar || process.env.WT_TEST_JAR);
-  const live=e7 || e5 || e4 || e3 || e2 || process.argv.includes('--stage5') || process.argv.includes('--stage6') || process.argv.includes('--stage7') || process.argv.includes('--stage8') || Boolean(loadMode && loadMode!=='baseline');
+  const live=allOff ? false : ai1 || e7 || e5 || e4 || e3 || e2 || process.argv.includes('--stage5') || process.argv.includes('--stage6') || process.argv.includes('--stage7') || process.argv.includes('--stage8') || Boolean(loadMode && loadMode!=='baseline');
   const secret=randomUUID();
   const override=process.env.WT_TEST_JAR || (process.argv.includes('--stage7') && process.env.WT_STAGE7_JAR);
   const artifact=override || (loadMode==='baseline'?'target/d8-baseline/target/'+jar:'target/'+jar);
   assert.ok(realpathSync.native(artifact).startsWith(resolve('target')+'\\') && artifact.endsWith('.jar'),
     'Use a packaged test artifact under target');
   console.log('API artifact',artifact);
-  const commonServerArgs=['--calendar.evaluation='+(e3||e4||e5||e7),'--live.evaluation='+live,'--server.address='+host,'--server.port='+(18087+offset),
+  const commonServerArgs=['--calendar.evaluation='+(ai1||e3||e4||e5||e7),'--live.evaluation='+live,'--server.address='+host,'--server.port='+(18087+offset),
     '--spring.config.location=classpath:/application.properties','--spring.datasource.url='+jdbc,
     '--spring.datasource.username='+env.PGUSER,'--security.cors.allowed-origins='+ui,
     '--file.storage.local-root='+root,'--sarvam.api.base-url=http://127.0.0.1:'+(provider?.address().port??1)];
+  if(ai1)commonServerArgs.push('--ai.speech.enabled=true','--ai.descriptions.enabled=true','--sarvam.api.read-timeout-ms='+(ai6?12000:2500));
+  if(ai2)commonServerArgs.push('--ai.search.enabled=true','--ai.insights.enabled=true','--ai.discovery.calls-per-minute=100');
+  if(ai5 && !process.argv.includes('--text-only'))commonServerArgs.push('--ai.voice.enabled=true','--sarvam.voice.org=org','--sarvam.voice.workspace=workspace',
+    '--sarvam.voice.agent=agent','--sarvam.voice.key=fixture-voice-only','--sarvam.voice.runtime=http://127.0.0.1:'+provider.address().port+'/api/app-runtime');
+  if(ai4)commonServerArgs.push('--ai.negotiation.enabled=true');
+  if(ai3 || ai4)commonServerArgs.push('--ai.check.enabled=true','--ai.documents.enabled=true','--ai.search.enabled=true','--ai.insights.enabled=true');
+  if(allOff)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!a.startsWith('--ai.')));
+  if(pres6)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!/^--(live\.evaluation|calendar\.evaluation|ai\.\w+\.enabled)=/.test(a)),'--spring.profiles.active=local');
+  if (mode5==='off' || mode5==='mixed') {
+    commonServerArgs[0]='--calendar.evaluation=false';
+    if(mode5==='off'){
+      commonServerArgs[1]='--live.evaluation=false';
+      commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!a.startsWith('--ai.')));
+    }
+  }
   if(boundary)setTime('2028-02-28T18:29:59.999999999Z');
   const launchApi=(expiry=900000)=>{
     const serverArgs=[...commonServerArgs,'--security.jwt.access-token-expiration='+(loadMode?3600000:expiry)];
@@ -108,14 +136,15 @@ try {
     }
     return start('java',stageClasspath
       ? ['-cp','target/classes;'+stageClasspath,'com.example.SARVAM_AI_HACK.SarvamAiHackApplication',...serverArgs]
-      : boundary ? ['-Xmx384m','-XX:TieredStopAtLevel=1','-Dloader.path='+resolve(e7 || process.env.WT_TEST_JAR?.includes('e7-build')?resolve(artifact,'../test-classes'):e6?'target/e6-build/target/test-classes':'target/e3-build/target/test-classes'),'-Dfixture.clock='+dir+'/instant',
+      : boundary ? ['-Xmx384m','-XX:TieredStopAtLevel=1','-Dloader.path='+resolve(ai4 || ai2 || e7 || process.env.WT_TEST_JAR?.includes('e7-build')?resolve(artifact,'../test-classes'):e6?'target/e6-build/target/test-classes':'target/e3-build/target/test-classes'),'-Dfixture.clock='+dir+'/instant',
           '-cp',artifact,'org.springframework.boot.loader.launch.PropertiesLauncher','--spring.profiles.active=e3-clock',...serverArgs]
-      : ['-jar',artifact,...serverArgs],
+      : [...(ai1?['-Xmx384m','-XX:TieredStopAtLevel=1']:[]),'-jar',artifact,...serverArgs],
     {...local,DB_URL:jdbc,DB_USER:env.PGUSER,
       DB_PASSWORD:env.PGPASSWORD,SPRING_DATASOURCE_PASSWORD:env.PGPASSWORD,JWT_SECRET:secret,SARVAM_API_KEY:'test-only'},'.','api');
   };
+  if((ai3 || ai6) && process.argv.includes('--upgrade'))commonServerArgs.push('--spring.flyway.target=3','--spring.jpa.hibernate.ddl-auto=none');
   if(upgrade) commonServerArgs.push('--spring.flyway.target=2','--spring.jpa.hibernate.ddl-auto=none');
-  let backend=launchApi();
+  let backend=launchApi(mode5==='mixed'?18000:undefined);
   restart=async(expiry)=>{
     const stopped=new Promise(resolve=>backend.once('exit',resolve));
     backend.kill();
@@ -126,14 +155,14 @@ try {
   };
   // Load trials need a stable development bundle without Vite's independent reload socket.
   // Keep evaluation local to the run directory. Never modify frontend/dist or release flags.
-  const stableUI=e7 && loadMode && process.argv.includes('--stable-ui');
+  const stableUI=allOff || e7 && loadMode && process.argv.includes('--stable-ui');
   const frontend=start(process.execPath,stableUI?['--input-type=module','-e',
     `import {build,preview} from 'vite';
      const buildOptions={outDir:process.env.WT_UI_ROOT,minify:false};
-     await build({mode:'development',build:buildOptions});
+     await build({mode:process.env.NODE_ENV,build:buildOptions});
      await preview({build:buildOptions,preview:{host:'127.0.0.1',port:${5173+offset},strictPort:true}});`]:loadMode?['--input-type=module','-e',
     `import {createServer} from 'vite'; const s=await createServer({server:{host:'127.0.0.1',port:${5173+offset},strictPort:true,hmr:false,watch:null}}); await s.listen()`]:['node_modules/vite/bin/vite.js','--host',host,'--port',String(5173+offset),'--strictPort'],
-    {...local,...(stableUI?{NODE_ENV:'development',WT_UI_ROOT:resolve(dir,'ui')}:{}),VITE_API_BASE_URL:api,VITE_CALENDAR_EVALUATION:String(e3||e4||e5||e7),VITE_LIVE_EVALUATION:String(live)},'frontend','vite');
+    {...local,...(stableUI?{NODE_ENV:allOff?'production':'development',WT_UI_ROOT:resolve(dir,'ui')}:{}),VITE_API_BASE_URL:api,...(pres6?{}:{VITE_CALENDAR_EVALUATION:String(ai1||e3||e4||e5||e7),VITE_LIVE_EVALUATION:String(live && mode5!=='client')})},'frontend','vite');
   await Promise.all([ready(backend,api),ready(frontend,ui)]);
   if(process.argv.includes('--stage7')){
     for(let i=0;i<60&&sql("select to_regclass('public.flyway_schema_history') is not null")!=='t';i++) await wait(250);
@@ -161,7 +190,20 @@ try {
     if(e7) {assert.ok(prior); assert.equal(history(),prior); console.log('PASS migrated historical deal and all trade references');}
   }
   if(e2) assert.equal(sql("select count(*) from flyway_schema_history where version='3' and success"),'1');
-  await baseline();
+  if((ai3 || ai6) && process.argv.includes('--upgrade')){
+    assert.equal(sql("select max(version) from flyway_schema_history"),'3');
+    sql("insert into businesses(id,name,address,city,state,postal_code) values(gen_random_uuid(),'Previous','Road','Pune','MH','411001');"+
+        "insert into users(id,business_id,name,email,credential_hash) select gen_random_uuid(),id,'previous','old@example.org','unused' from businesses;"+
+        "insert into listings(id,business_id,created_by,category,material,unit,remaining_quantity,price_per_unit,quality,description,location) "+
+        "select gen_random_uuid(),business_id,id,'METAL','Zinc','KG',10.125,12.34,'A','old','Pune' from users");
+    const history=()=>sql("select row_to_json(l) from listings l");
+    const before=history();
+    commonServerArgs.splice(-2);
+    await restart();
+    assert.equal(history(),before);
+    console.log('PASS populated V3 upgrade');
+  }
+  await baseline(commonServerArgs);
 } finally {
   provider?.close();
   await browser?.close();
@@ -172,7 +214,7 @@ try {
   }
 }
 
-async function baseline(){
+async function baseline(commonServerArgs){
   const tokens={}, password=randomUUID();
   async function call(actor,path,body,status=200,method=body===undefined?'GET':'POST'){
     const res=await fetch(api+'/api/v1/'+path,{method,signal:AbortSignal.timeout(20000),
@@ -202,6 +244,34 @@ async function baseline(){
     assert.deepEqual([+row.remainingQuantity,+row.reservedQuantity,+row.availableQuantity],[remaining,reserved,remaining-reserved]);
     assert.equal(sql("select remaining_quantity::int from listings where id='"+id+"'"),String(remaining));
     assert.equal(sql("select coalesce(sum(o.quantity),0)::int from offers o join deals d on d.offer_id=o.id where d.status='CONFIRMED' and o.listing_id='"+id+"'"),String(reserved));
+  }
+  if(ai1){
+    browser=await chromium.launch({channel:'chrome',headless:true,...(ai5?{args:['--use-fake-device-for-media-stream','--autoplay-policy=no-user-gesture-required']}: {})});
+    if (pres6) {
+      const {verify}=await import(process.argv.includes('--only=s6')?'./s6.mjs':'./pres6.mjs');
+      return verify({browser,ui,api,call,listing,tokens,publish,sql,password,inventory,offer,setTime});
+    }
+    if (s5) {
+      const {verify}=await import('./s5.mjs');
+      return verify({browser,ui,api,call,listing,tokens,publish,sql,password,inventory,offer,setTime,mode:mode5});
+    }
+    if (ai6 && process.argv.includes('--only=s4')) {
+      const {verify} = await import('./s4.mjs');
+      return verify({browser,ui,api,call,listing,tokens,publish,sql,password,inventory});
+    }
+    if (ai6 && process.argv.includes('--only=s3')) {
+      const {verify} = await import('./s3.mjs');
+      return verify({browser,ui,call,listing,tokens,publish});
+    }
+    if (ai6 && process.argv.includes('--only=s2')) {
+      const {verify} = await import('./s2.mjs');
+      return verify({browser,ui,call,listing,tokens,publish,sql});
+    }
+    if (ai6 && process.argv.includes('--only=s1')) {
+      const {verify} = await import('./s1.mjs');
+      return verify({browser,ui,call,tokens,publish,listing,inventory});
+    }
+    return aiFixture.verify({setTime,browser,ui,api,call,listing,tokens,publish,offer,inventory,sql,restart,password,commonServerArgs});
   }
   if(e7 && upgrade) {
     assert.equal(sql("select count(*) from flyway_schema_history where version='3' and success"),'1');

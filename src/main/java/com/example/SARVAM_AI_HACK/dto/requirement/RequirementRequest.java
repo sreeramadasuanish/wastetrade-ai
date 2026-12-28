@@ -56,7 +56,7 @@ public record RequirementRequest(
         @Digits(integer = 3, fraction = 6, message = "Longitude supports up to 6 decimal places.")
         BigDecimal longitude,
 
-        @Size(max = 4000, message = "Description must be at most 4000 characters.")
+        @Size(max = 4000, message = "Notes must be at most 4000 characters.")
         String description,
         DateInput requiredFrom,
         DateInput requiredBy,

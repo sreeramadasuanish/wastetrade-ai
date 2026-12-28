@@ -4,14 +4,15 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Loader2, Plus } from 'lucide-react';
 import { Button, Card, FormField, InlineAlert, MatchCard, PageHeader, Pagination, fieldInputClass } from '../components';
-import { RequirementProgress } from '../components/RequirementProgress';
+import { RequirementOverview, ItemNotes } from '../components/InventorySummary';
+import { ActionLink } from '../components/Button';
 import { extractErrorMessage } from '../services/api';
 import { fetchDistinctMatches, fetchMatches } from '../services/matchingService';
 import { fetchMyRequirements, fetchRequirement } from '../services/requirementService';
 import type { PageResponse } from '../types/api';
 import type { DistinctMatchResponse, MatchResponse } from '../types/matching';
 import type { RequirementResponse } from '../types/trade';
-import { formatInr, formatQuantity } from '../utils/format';
+import { formatQuantity } from '../utils/format';
 
 const selectorSize = 12;
 
@@ -76,9 +77,7 @@ export function MatchesPage() {
         <Card className="space-y-3">
           <h2 className="text-lg font-semibold text-ink">No active requirements</h2>
           <p>Publish a requirement to find matching supply.</p>
-          <Link to="/requirements/new">
-            <Button icon={<Plus className="h-4 w-4" />}>Create requirement</Button>
-          </Link>
+          <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />Create requirement</ActionLink>
         </Card>
       )}
       {options && allScope && options.items.length > 0 && allMatches && (
@@ -91,7 +90,7 @@ export function MatchesPage() {
             <Card className="space-y-3">
               <h2 className="text-lg font-semibold text-ink">No eligible listings yet</h2>
               <p>Matching listings will appear here when active supply meets an active requirement.</p>
-              <Link to="/marketplace"><Button variant="secondary">Browse marketplace</Button></Link>
+              <ActionLink to="/marketplace" variant="secondary">Browse marketplace</ActionLink>
             </Card>
           ) : allMatches.items.map(row => (
             <div key={row.match.listing.id} className="space-y-2">
@@ -196,13 +195,11 @@ function SelectedMatches({ id, retry, onSelected }: {
     <>
       {selection && (
         <Card className="space-y-2">
-          <h2 className="text-lg font-semibold">{selection.material} · {formatQuantity(selection.quantity, selection.unit)}</h2>
-          <p className="text-sm text-secondary">
-            {selection.category} · Min grade {selection.minimumQuality} · Budget {formatInr(selection.minPrice)} –{' '}
-            {formatInr(selection.maxPrice)} / {selection.unit}
-          </p>
-          <RequirementProgress requirement={selection} />
-          <DateRange eligibility={selection.eligibility} demand start={selection.requiredFrom} end={selection.requiredBy} />
+          <RequirementOverview item={selection}/>
+          <div className="flex flex-wrap items-center gap-3">
+            <ActionLink to={'/requirements/'+selection.id}>View requirement details</ActionLink>
+            <ItemNotes item={selection}/>
+          </div>
         </Card>
       )}
       {(!selection || (eligible && !data)) && (
@@ -214,7 +211,7 @@ function SelectedMatches({ id, retry, onSelected }: {
         <Card className="space-y-3">
           <h2 className="text-lg font-semibold text-ink">No matching listings found</h2>
           <p>No new listings meet the current outstanding demand and material requirements.</p>
-          <Link to="/marketplace"><Button variant="secondary">Browse marketplace</Button></Link>
+          <ActionLink to="/marketplace" variant="secondary">Browse marketplace</ActionLink>
         </Card>
       )}
       {data && data.items.length > 0 && (
@@ -231,4 +228,3 @@ function SelectedMatches({ id, retry, onSelected }: {
     </>
   );
 }
-import { DateRange } from '../components/BusinessDates';

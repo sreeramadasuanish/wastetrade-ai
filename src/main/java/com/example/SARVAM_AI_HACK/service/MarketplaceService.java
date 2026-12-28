@@ -30,12 +30,12 @@ public class MarketplaceService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<ListingSummary> searchActiveListings(
-            Map<String,String> filters, int page,
+            UUID businessId, Map<String,String> filters, int page,
             int size
     ) {
         var filter = new InventoryQuery(filters, InventoryQuery.Kind.MARKET, calendar);
         Pageable pageable = PageRequest.of(Math.max(0,page), clampSize(size), filter.order());
-        Page<WasteListing> result = listingRepository.findAll(filter.filter(null), pageable);
+        Page<WasteListing> result = listingRepository.findAll(filter.filter(businessId), pageable);
         Map<UUID, BigDecimal> reservedByListing = ListingAvailability.reservations(dealRepository, result.getContent());
 
         return PageResponse.from(

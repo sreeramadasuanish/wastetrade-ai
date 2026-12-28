@@ -1,4 +1,5 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { Link, type LinkProps } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
@@ -20,6 +21,12 @@ const variantClasses: Record<ButtonVariant, string> = {
     'bg-transparent text-ink hover:bg-mint/60 border border-transparent disabled:opacity-60',
 };
 
+const base = 'inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-sm font-medium transition-colors cursor-pointer';
+
+export function ActionLink({variant='secondary',className='',...props}:LinkProps & {variant?:ButtonVariant}) {
+  return <Link {...props} className={`${base} ${variantClasses[variant]} ${className}`}/>;
+}
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {
     variant = 'primary',
@@ -38,7 +45,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       disabled={disabled || isLoading}
-      className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-sm font-medium transition-colors cursor-pointer disabled:cursor-not-allowed ${variantClasses[variant]} ${className}`}
+      className={`${base} disabled:cursor-not-allowed ${variantClasses[variant]} ${className}`}
       {...props}
     >
       {isLoading ? (

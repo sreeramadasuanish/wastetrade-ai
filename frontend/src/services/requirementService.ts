@@ -1,3 +1,4 @@
+import type { SaveOptions } from '../components/EditorRecovery';
 import { apiClient } from './api';
 import type { PageResponse } from '../types/api';
 import type { RequirementRequest, RequirementResponse } from '../types/trade';
@@ -21,17 +22,17 @@ export async function fetchRequirement(id: string, signal?: AbortSignal): Promis
 }
 
 export async function createRequirementDraft(
-  payload: RequirementRequest
+  payload: RequirementRequest, options?: SaveOptions
 ): Promise<RequirementResponse> {
-  const { data } = await apiClient.post<RequirementResponse>('/api/v1/requirements', payload);
+  const { data } = await apiClient.post<RequirementResponse>('/api/v1/requirements', payload, {params:options});
   return data;
 }
 
 export async function updateRequirement(
   id: string,
-  payload: RequirementRequest
+  payload: RequirementRequest, options?: SaveOptions
 ): Promise<RequirementResponse> {
-  const { data } = await apiClient.put<RequirementResponse>(`/api/v1/requirements/${id}`, payload);
+  const { data } = await apiClient.put<RequirementResponse>(`/api/v1/requirements/${id}`, payload, {params:options});
   return data;
 }
 

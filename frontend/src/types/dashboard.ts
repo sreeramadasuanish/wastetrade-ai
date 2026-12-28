@@ -34,7 +34,17 @@ export interface BuyerDashboardSummary {
   recentActiveDeals: DealResponse[];
 }
 
+export type Perspective = 'buyer' | 'supplier';
+
+export interface DashboardInsights {
+  perspective: Perspective;
+  version: string;
+  asOf: string;
+  items: {id:string; action:string; value:string; text:string; nextStep:string; path:string}[];
+}
+
 export interface DashboardResponse {
+  insightVersions?: Partial<Record<Perspective,string>>;
   supplier: SupplierDashboardSummary;
   buyer: BuyerDashboardSummary;
 }

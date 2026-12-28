@@ -1,3 +1,4 @@
+import { evaluation } from './evaluation';
 import { apiClient } from './api';
 import type {
   LoginRequest,
@@ -11,9 +12,9 @@ export async function registerAccount(payload: RegisterRequest): Promise<UserRes
   return data;
 }
 
-export async function loginAccount(payload: LoginRequest): Promise<SessionResponse> {
-  const { data } = await apiClient.post<SessionResponse>('/api/v1/auth/login', payload);
-  return data;
+export async function loginAccount(payload: LoginRequest) {
+  const { data, headers } = await apiClient.post<SessionResponse>('/api/v1/auth/login', payload);
+  return {...data, features:evaluation(headers['x-market-evaluation'])};
 }
 
 export async function logoutAccount(): Promise<void> {

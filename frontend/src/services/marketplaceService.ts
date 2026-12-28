@@ -12,3 +12,19 @@ export async function searchMarketplace(
   });
   return data;
 }
+
+export type FilterChanges = Partial<Record<Exclude<keyof MarketplaceQuery,
+  'status' | 'scope' | 'view' | 'page' | 'size'>,string>>;
+export interface SearchProposal {
+  changes: FilterChanges;
+  recognized: string[];
+  unsupported: string[];
+  clarifications: string[];
+}
+
+export async function interpretSearch(query:string, locale:string, current:URLSearchParams, signal:AbortSignal) {
+  const filters = Object.fromEntries([...current].filter(([k])=>!['status','scope','view','page','size'].includes(k)));
+  const {data} = await apiClient.post<SearchProposal>('/api/v1/ai/marketplace/interpret',
+    {query, locale, filters}, {signal, timeout:50000});
+  return data;
+}

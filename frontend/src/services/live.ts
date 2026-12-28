@@ -4,7 +4,6 @@ import { API_BASE_URL, getStoredToken } from './api';
 import { readQueue } from './readQueue';
 import type { UserResponse } from '../types/auth';
 
-export const evaluating = import.meta.env.DEV && import.meta.env.VITE_LIVE_EVALUATION === 'true';
 export type Hint = { version: number; type: string; ids: Record<string, string>; occurredAt: string };
 type Observer = (hint?: Hint, scheduled?: boolean) => void;
 const observers = new Set<Observer>();
@@ -45,9 +44,9 @@ export const demand = (h: Hint) => h.type === 'REQUIREMENT_CHANGED';
 export const negotiation = (h: Hint) => ['OFFER_CHANGED', 'OFFER_ACCEPTED', 'DEAL_CHANGED', 'ELIGIBILITY_CHANGED'].includes(h.type);
 export const trade = (h: Hint) => ['OFFER_ACCEPTED', 'DEAL_CHANGED'].includes(h.type);
 
-export function startLive(user: UserResponse, expired: () => void, stale: (value: boolean) => void, ready: () => void) {
+export function startLive(user: UserResponse, calendarEnabled: boolean, expired: () => void, stale: (value: boolean) => void, ready: () => void) {
   const token = getStoredToken();
-  if (!evaluating || !token) return;
+  if (!import.meta.env.DEV || !token) return;
   let stopped = false, failures = 0, gap = false;
   let stream: AbortController | undefined;
   let retry: number | undefined, poll: number | undefined;
@@ -55,9 +54,9 @@ export function startLive(user: UserResponse, expired: () => void, stale: (value
   function reconcile(scheduled=false) {
     notify(undefined,scheduled);
   }
-  const calendar = startCalendar(user, valid, () => {
+  const calendar = calendarEnabled ? startCalendar(user, valid, () => {
     notify({version:1,type:'MARKET_DAY',ids:{},occurredAt:new Date().toISOString()});
-  });
+  }) : undefined;
   const stopCalendar = calendar && observe(calendar.refresh);
   function fallback() {
     if (!valid() || document.hidden || !gap) return;

@@ -1,3 +1,7 @@
+import { trapTab } from '../components/keyboard';
+import { DecisionProvider } from '../context/DecisionDialog';
+import { VoiceShell } from '../components/VoiceShell';
+import { ReadingProvider } from '../context/ReadingContext';
 import { activityStore } from '../services/calendarActivity';
 import { useSyncExternalStore, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -58,6 +62,7 @@ export function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
   const location = useLocation();
   const currentTitle = pageTitles[location.pathname] ?? 'WasteTrade AI';
 
@@ -67,22 +72,27 @@ export function AppShell() {
 
   useEffect(() => {
     if (!drawerOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setDrawerOpen(false);
-        menuButtonRef.current?.focus();
-      }
+    const dialog=drawer.current!;
+    const desktop=window.matchMedia('(min-width:1024px)');
+    const resize=()=>{if(desktop.matches)setDrawerOpen(false);};
+    desktop.addEventListener('change',resize);
+    dialog.showModal();
+    return ()=>{
+      desktop.removeEventListener('change',resize);
+      dialog.close();
+      menuButtonRef.current?.focus({preventScroll:true});
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
   }, [drawerOpen]);
 
   const closeDrawer = () => {
     setDrawerOpen(false);
-    menuButtonRef.current?.focus();
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = () => {
+    if (window.dispatchEvent(new CustomEvent('wt:before-sign-out', { cancelable:true, detail:finishSignOut }))) void finishSignOut();
+  };
+
+  const finishSignOut = async () => {
     setSigningOut(true);
     try {
       await logout();
@@ -142,7 +152,7 @@ export function AppShell() {
   return (
     <div className="min-h-screen bg-canvas text-ink">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[240px] flex-col border-r border-border-subtle bg-white lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[240px] flex-col overflow-y-auto border-r border-border-subtle bg-white lg:flex">
         <div className="flex h-[64px] items-center gap-2.5 border-b border-border-subtle px-5">
           <BrandLogo className="h-9 w-9" />
           <span className="text-base font-semibold tracking-tight text-forest">
@@ -154,16 +164,15 @@ export function AppShell() {
 
       {/* Mobile / tablet drawer */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <dialog ref={drawer} className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent text-ink backdrop:bg-ink/40 lg:hidden"
+          aria-label="Navigation menu" onCancel={event=>{event.preventDefault();closeDrawer();}}
+          onKeyDown={trapTab}>
           <div
-            className="absolute inset-0 bg-ink/40"
+            className="absolute inset-0"
             onClick={closeDrawer}
             aria-hidden="true"
           />
           <aside
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation menu"
             className="relative flex h-full w-[272px] max-w-[85vw] flex-col border-r border-border-subtle bg-white shadow-xl"
           >
             <div className="flex h-[64px] items-center justify-between border-b border-border-subtle px-4">
@@ -184,7 +193,7 @@ export function AppShell() {
             </div>
             <div className="flex flex-1 flex-col overflow-y-auto">{renderNavLinks()}</div>
           </aside>
-        </div>
+        </dialog>
       )}
 
       {/* Main layout column */}
@@ -223,8 +232,8 @@ export function AppShell() {
           )}
         </header>
 
-        <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 sm:px-6 lg:py-8">
-          <Outlet />
+        <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 pt-6 pb-24 sm:px-6 lg:pt-8">
+          <ReadingProvider key={user?.businessId+'/'+user?.id}><DecisionProvider><VoiceShell><Outlet /></VoiceShell></DecisionProvider></ReadingProvider>
         </main>
       </div>
     </div>

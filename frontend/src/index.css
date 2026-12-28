@@ -7,7 +7,7 @@
   --color-mint: #dcfce7;
   --color-canvas: #f8faf8;
   --color-ink: #17251d;
-  --color-secondary: #647067;
+  --color-secondary: #536159;
   --color-border-subtle: #e5eae6;
   --color-warning: #f59e0b;
   --color-error: #dc2626;
@@ -28,7 +28,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-emerald);
+    outline: 2px solid var(--color-forest);
     outline-offset: 2px;
   }
 }

@@ -17,6 +17,7 @@ export interface ListingSummary {
   pricePerUnit: string;
   quality: QualityGrade;
   location: string;
+  hasNotes: boolean;
   hasImage: boolean;
   imageVersion?: string | null;
   imageUrl: string | null;

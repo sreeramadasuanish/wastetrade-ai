@@ -40,6 +40,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class DashboardService {
     private final MarketCalendar calendar;
+    @org.springframework.beans.factory.annotation.Value("${ai.insights.enabled:false}")
+    private boolean insightsEnabled;
 
     private static final int RECENT_LIMIT = 5;
 
@@ -58,7 +60,68 @@ public class DashboardService {
         SupplierSummary supplier = buildSupplierSummary(businessId, recentPage, recentUnorderedPage);
         BuyerSummary buyer = buildBuyerSummary(principal, businessId, recentPage, recentUnorderedPage);
 
-        return new DashboardResponse(supplier, buyer);
+        return new DashboardResponse(supplier, buyer, insightsEnabled ? Map.of(
+                "supplier", supplierFacts(businessId, supplier).version(),
+                "buyer", buyerFacts(businessId, buyer).version()) : Map.of());
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public DashboardFacts snapshot(AuthenticatedUser principal, String perspective) {
+        UUID id = principal.businessId();
+        var recent = PageRequest.of(0, RECENT_LIMIT, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.asc("id")));
+        var page = PageRequest.of(0, RECENT_LIMIT);
+        return perspective.equals("supplier")
+                ? supplierFacts(id, buildSupplierSummary(id, recent, page))
+                : buyerFacts(id, buildBuyerSummary(principal, id, recent, page));
+    }
+
+    private DashboardFacts supplierFacts(UUID id, SupplierSummary summary) {
+        var facts = new DashboardFacts.Builder("supplier", calendar.day());
+        facts.add("LISTINGS", summary.totalListings(), "owned listings", "Review listings", "/listings?view=all");
+        facts.add("PUBLISHED", summary.activeListings(), "published listings including zero availability",
+                "Review published listings", "/listings?view=all&status=ACTIVE");
+        facts.add("ACTIVE", summary.ownerActiveListings(), "active listings including reserved stock",
+                "Check active listings", "/listings?view=active");
+        // Supplier visibility starts with a participant offer, never a buyer's private recommendations.
+        facts.add("LINKED", summary.recentPendingOffers().stream().filter(o->o.requirementId()!=null).count(),
+                "of your latest incoming offers linked to buyer requirements", "Review matched offers",
+                "/offers?view=active&direction=received&role=supplier");
+        for (var value : summary.availableQuantityByUnit())
+            facts.amount("AVAILABLE", value.unit(), new BigDecimal(value.availableQuantity()), "available now",
+                    "View stock", "/listings?scope=available&unit=" + value.unit());
+        for (var value : dealRepository.reservedByUnit(id, DealStatus.CONFIRMED))
+            facts.amount("RESERVED", value.getUnit(), value.getAmount(), "reserved for confirmed deals",
+                    "Review commitments", "/deals?status=CONFIRMED&role=supplier&unit=" + value.getUnit());
+        if (calendar.day() != null) {
+            facts.calendar("/listings", filters -> listingRepository.count(
+                    new InventoryQuery(filters, InventoryQuery.Kind.LISTING, calendar).filter(id)));
+        }
+        return facts.finish(summary.receivedPendingOffers(), summary.confirmedDeals(),
+                summary.completedDeals(), summary.cancelledDeals());
+    }
+
+    private DashboardFacts buyerFacts(UUID id, BuyerSummary summary) {
+        var facts = new DashboardFacts.Builder("buyer", calendar.day());
+        facts.add("ACTIVE", summary.activeRequirements(), "active requirements",
+                "Review requirements", "/requirements?view=active");
+        facts.add("MATCHES", summary.distinctEligibleMatches(), "distinct eligible listings across active requirements",
+                "Compare matches", "/matches?scope=all");
+        facts.add("SENT", offerService.actionable(id,"sent","buyer",null,PageRequest.of(0,1)).totalElements(),
+                "active offers awaiting a supplier response", "Track sent offers", "/offers?view=active&direction=sent&role=buyer");
+        var rows = requirementRepository.findByBusinessIdAndStatus(id, RequirementStatus.ACTIVE);
+        var outstanding = new EnumMap<MaterialUnit, BigDecimal>(MaterialUnit.class);
+        for (var row : RequirementDemand.responses(calendar.day(), requirementRepository, rows)) {
+            if (row.eligibility().eligible())
+                outstanding.merge(row.unit(), new BigDecimal(row.outstandingQuantity()), BigDecimal::add);
+        }
+        outstanding.forEach((unit, amount) -> facts.amount("DEMAND", unit, amount, "still needed for active requirements",
+                "Check outstanding demand", "/requirements?view=active&unit=" + unit));
+        if (calendar.day() != null) {
+            facts.calendar("/requirements", filters -> requirementRepository.count(
+                    new InventoryQuery(filters, InventoryQuery.Kind.REQUIREMENT, calendar).filter(id)));
+        }
+        return facts.finish(summary.receivedPendingOffers(), summary.confirmedDeals(),
+                summary.completedDeals(), summary.cancelledDeals());
     }
 
     private SupplierSummary buildSupplierSummary(UUID businessId, Pageable recentPage, Pageable recentOfferDealPage) {

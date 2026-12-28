@@ -1,7 +1,8 @@
+import { ReadingControls } from '../components/ReadingControls';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { InventoryHeading, ItemNotes } from './InventorySummary';
 import { Building2, ChevronDown, ChevronUp, MapPin, Sparkles } from 'lucide-react';
-import { Button } from './Button';
+import { ActionLink, Button } from './Button';
 import { Card } from './Card';
 import { InlineAlert } from './InlineAlert';
 import { ListingImage } from './ListingImage';
@@ -81,29 +82,14 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
           />
         </div>
 
-        <div className="flex flex-col gap-3 p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-xs font-medium uppercase tracking-wide text-secondary">
-                {listing.category} · Grade {listing.quality}
-              </p>
-              <h2 className="mt-0.5 text-lg font-semibold text-ink">{listing.material}</h2>
-              {match.dateFact && <p className="text-sm text-forest">{match.dateFact}</p>}
-              <DateRange demand start={match.requiredFrom} end={match.requiredBy} />
-              <DateRange start={listing.availableFrom} end={listing.availableUntil} />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {outsideBudget && <StatusBadge label="Outside budget" tone="warning" />}
-              <StatusBadge label={`${score}% match`} tone={getScoreTone(score)} />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <p className="text-xs text-secondary">Supplier</p>
-              <p className="truncate font-medium text-ink">{listing.businessName}</p>
-            </div>
+        <div className="flex min-w-0 flex-col gap-3 p-4 sm:p-5">
+          <InventoryHeading item={listing} extra={<>
+            {outsideBudget && <StatusBadge label="Outside budget" tone="warning" />}
+            <StatusBadge label={`${score}% match`} tone={getScoreTone(score)} />
+          </>}/>
+          {match.dateFact && <p className="text-sm text-forest">{match.dateFact}</p>}
+          <DateRange demand start={match.requiredFrom} end={match.requiredBy} />
+          <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
             <div>
               <p className="text-xs text-secondary">Available quantity</p>
               <p className="font-medium text-ink">
@@ -153,19 +139,14 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
             </div>
 
             <div className="flex flex-wrap gap-2">
-              <Link to={`/businesses/${listing.businessId}`}>
-                <Button variant="secondary" icon={<Building2 className="h-4 w-4" />}>
-                  View supplier
-                </Button>
-              </Link>
-              <Link to={requirementQuery ? `${listingPath}?${requirementQuery}` : listingPath}>
-                <Button variant="secondary">View listing</Button>
-              </Link>
-              <Link
-                to={requirementQuery ? `${listingPath}?offer=1&${requirementQuery}` : `${listingPath}?offer=1`}
-              >
-                <Button>Express interest</Button>
-              </Link>
+              <ItemNotes item={listing}/>
+              <ActionLink to={'/businesses/'+listing.businessId}>
+                <Building2 className="h-4 w-4" aria-hidden/>View supplier
+              </ActionLink>
+              <ActionLink to={requirementQuery ? `${listingPath}?${requirementQuery}` : listingPath}>View details</ActionLink>
+              <ActionLink variant="primary" to={requirementQuery ? `${listingPath}?offer=1&${requirementQuery}` : `${listingPath}?offer=1`}>
+                Express interest
+              </ActionLink>
             </div>
           </div>
 
@@ -179,6 +160,8 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
                     <span>Match explanation</span>
                   </p>
                   <p className="leading-relaxed">{explanation}</p>
+                  {requirementId && <ReadingControls source={{kind:'MATCH',id:listing.id,requirementId,
+                    version:listing.updatedAt+'|'+match.requirementUpdatedAt,explanation}} />}
                 </div>
               )}
               <h3 className="text-xs font-semibold uppercase tracking-wide text-secondary">

@@ -18,11 +18,11 @@ export function Pagination({ page, size, totalElements, onPageChange }: Paginati
       aria-label="Pagination"
       className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4 text-sm text-secondary"
     >
-      <span>
+      <span aria-live="polite" aria-atomic="true">
         Page <strong className="font-medium text-ink">{page + 1}</strong> of{' '}
         <strong className="font-medium text-ink">{totalPages}</strong> ({totalElements} total)
       </span>
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Button
           variant="secondary"
           disabled={isFirst}

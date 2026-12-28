@@ -10,7 +10,8 @@ import java.util.List;
 
 public record DashboardResponse(
         SupplierSummary supplier,
-        BuyerSummary buyer
+        BuyerSummary buyer,
+        java.util.Map<String,String> insightVersions
 ) {
     public record UnitQuantity(
             MaterialUnit unit,

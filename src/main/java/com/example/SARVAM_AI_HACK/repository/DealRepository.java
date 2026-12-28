@@ -60,6 +60,18 @@ public interface DealRepository extends JpaRepository<Deal, UUID>, org.springfra
             """)
     long countForBuyerByStatus(@Param("businessId") UUID businessId, @Param("status") DealStatus status);
 
+    interface UnitReservation {
+        com.example.SARVAM_AI_HACK.entity.MaterialUnit getUnit();
+        BigDecimal getAmount();
+    }
+
+    @Query("""
+            SELECT d.offer.listing.unit AS unit, SUM(d.offer.quantity) AS amount
+            FROM Deal d WHERE d.offer.listing.business.id = :businessId AND d.status = :status
+            GROUP BY d.offer.listing.unit
+            """)
+    List<UnitReservation> reservedByUnit(@Param("businessId") UUID businessId, @Param("status") DealStatus status);
+
     long countByStatus(DealStatus status);
 
     @EntityGraph(attributePaths = {

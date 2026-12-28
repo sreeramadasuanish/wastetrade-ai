@@ -21,7 +21,7 @@ export interface ListingRequest {
   quantity: string;
   pricePerUnit: string;
   quality: QualityGrade;
-  description: string;
+  description?: string | null;
   location: string;
   latitude?: string | null;
   longitude?: string | null;
@@ -33,6 +33,7 @@ export interface ListingResponse {
   availableFrom?: string | null;
   availableUntil?: string | null;
   maxOfferQuantity: string;
+  linkedVersion?: string | null;
   offerRestriction: string | null;
   id: string;
   revision: number;

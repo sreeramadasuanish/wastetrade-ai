@@ -1,3 +1,4 @@
+import type { SaveOptions } from '../components/EditorRecovery';
 import { apiClient } from './api';
 import type { PageResponse } from '../types/api';
 import type { ImageResponse, ListingRequest, ListingResponse } from '../types/trade';
@@ -14,13 +15,13 @@ export async function fetchListing(id: string, signal?: AbortSignal, requirement
   return data;
 }
 
-export async function createListingDraft(payload: ListingRequest): Promise<ListingResponse> {
-  const { data } = await apiClient.post<ListingResponse>('/api/v1/listings', payload);
+export async function createListingDraft(payload: ListingRequest, options?: SaveOptions): Promise<ListingResponse> {
+  const { data } = await apiClient.post<ListingResponse>('/api/v1/listings', payload, {params:options});
   return data;
 }
 
-export async function updateListing(id: string, payload: ListingRequest & { revision: number }): Promise<ListingResponse> {
-  const { data } = await apiClient.put<ListingResponse>(`/api/v1/listings/${id}`, payload);
+export async function updateListing(id: string, payload: ListingRequest & { revision: number }, options?: SaveOptions): Promise<ListingResponse> {
+  const { data } = await apiClient.put<ListingResponse>(`/api/v1/listings/${id}`, payload, {params:options});
   return data;
 }
 

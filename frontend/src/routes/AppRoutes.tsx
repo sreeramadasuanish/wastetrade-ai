@@ -19,6 +19,7 @@ import { OffersPage } from '../pages/OffersPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import { RegisterPage } from '../pages/RegisterPage';
 import { RequirementFormPage } from '../pages/RequirementFormPage';
+import { RequirementDetailPage } from '../pages/RequirementDetailPage';
 import { AdminRoute } from './AdminRoute';
 import { ProtectedRoute } from './ProtectedRoute';
 
@@ -41,6 +42,7 @@ export const appRouter = createBrowserRouter(createRoutesFromElements(
           <Route path="/businesses/:id" element={<BusinessDetailPage />} />
           <Route path="/requirements" element={<MyRequirementsPage />} />
           <Route path="/requirements/new" element={<RequirementFormPage />} />
+          <Route path="/requirements/:id" element={<RequirementDetailPage />} />
           <Route path="/requirements/:id/edit" element={<RequirementFormPage />} />
           <Route path="/matches" element={<MatchesPage />} />
           <Route path="/offers" element={<OffersPage />} />

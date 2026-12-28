@@ -85,7 +85,7 @@ class MarketplaceServiceTest {
         when(dealRepository.sumConfirmedQuantitiesByListingIds(List.of(listing.getId())))
                 .thenReturn(List.of(reservation));
 
-        PageResponse<ListingSummary> response = marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "q", "alum", "category", "METAL", "minPrice", "100", "maxPrice", "200", "minQuantity", "500", "minQuality", "B", "city", "Pune", "sort", "price_asc"), 0, 100);
+        PageResponse<ListingSummary> response = marketplaceService.searchActiveListings(UUID.randomUUID(), java.util.Map.of("unit", "KG", "q", "alum", "category", "METAL", "minPrice", "100", "maxPrice", "200", "minQuantity", "500", "minQuality", "B", "city", "Pune", "sort", "price_asc"), 0, 100);
 
         assertEquals(1, response.items().size());
         ListingSummary summary = response.items().get(0);
@@ -104,19 +104,19 @@ class MarketplaceServiceTest {
     void rejectsInvalidPriceRangeQuantityAndSortOption() {
         assertThrows(
                 BadRequestException.class,
-                () -> marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "minPrice", "300", "maxPrice", "100", "sort", "newest"), 0, 12)
+                () -> marketplaceService.searchActiveListings(UUID.randomUUID(), java.util.Map.of("unit", "KG", "minPrice", "300", "maxPrice", "100", "sort", "newest"), 0, 12)
         );
         assertThrows(
                 BadRequestException.class,
-                () -> marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "minPrice", "-1", "sort", "newest"), 0, 12)
+                () -> marketplaceService.searchActiveListings(UUID.randomUUID(), java.util.Map.of("unit", "KG", "minPrice", "-1", "sort", "newest"), 0, 12)
         );
         assertThrows(
                 BadRequestException.class,
-                () -> marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "minQuantity", "-10", "sort", "newest"), 0, 12)
+                () -> marketplaceService.searchActiveListings(UUID.randomUUID(), java.util.Map.of("unit", "KG", "minQuantity", "-10", "sort", "newest"), 0, 12)
         );
         assertThrows(
                 BadRequestException.class,
-                () -> marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "sort", "invalid_sort"), 0, 12)
+                () -> marketplaceService.searchActiveListings(UUID.randomUUID(), java.util.Map.of("unit", "KG", "sort", "invalid_sort"), 0, 12)
         );
     }
 
@@ -125,7 +125,7 @@ class MarketplaceServiceTest {
         when(listingRepository.findAll(ArgumentMatchers.<Specification<WasteListing>>any(), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
-        PageResponse<ListingSummary> response = marketplaceService.searchActiveListings(java.util.Map.of("unit", "KG", "sort", "quantity_desc"), -3, 0);
+        PageResponse<ListingSummary> response = marketplaceService.searchActiveListings(UUID.randomUUID(), java.util.Map.of("unit", "KG", "sort", "quantity_desc"), -3, 0);
 
         assertEquals(0, response.items().size());
         ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);

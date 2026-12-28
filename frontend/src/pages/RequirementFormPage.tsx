@@ -1,9 +1,16 @@
+import type { TextPreview } from '../components/TextAssist';
+import { ActionLink } from '../components/Button';
+import { useEditorRecovery } from '../components/EditorRecovery';
+import { useDecision } from '../context/DecisionDialog';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
+import { ConsistencyCheck } from '../components/ConsistencyCheck';
+import { DocumentImport } from '../components/DocumentImport';
+import { NotesField } from '../components/NotesField';
 import { useCurrentView, useDraftGuard } from '../services/viewLifecycle';
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import {
   AiAssistPanel,
@@ -61,6 +68,24 @@ const blankForm: RequirementFormState = {
   description: '',
 };
 
+function toForm(data: RequirementResponse): RequirementFormState {
+  return {
+    category: data.category,
+    material: data.material,
+    unit: data.unit,
+    quantity: data.quantity,
+    minimumQuality: data.minimumQuality,
+    minPrice: data.minPrice,
+    maxPrice: data.maxPrice,
+    start: data.requiredFrom ?? '',
+    end: data.requiredBy ?? '',
+    location: data.location,
+    latitude: data.latitude ?? '',
+    longitude: data.longitude ?? '',
+    description: data.description ?? '',
+  };
+}
+
 export function RequirementFormPage() {
   const { id } = useParams<{ id: string }>();
   const isEditing = Boolean(id);
@@ -81,14 +106,22 @@ export function RequirementFormPage() {
   const [unavailable, setUnavailable] = useState(false);
   useLiveRead(id, h => h.ids.requirementId === id, async (signal, background) => {
     if (!id) return;
-    if (!background) setLoading(true);
+    if (!background && saved?.id !== id) setLoading(true);
     try {
       const data = await fetchRequirement(id, signal);
       if (obsolete(signal)) return;
       setUnavailable(false);
-      if (background && saved) {
+      // Preserve input entered while the post-create refresh is in flight.
+      if (saved?.id === id) {
         if (JSON.stringify(saved) === JSON.stringify(data)) return;
-        if (JSON.stringify({...saved, eligibility:data.eligibility}) === JSON.stringify(data)) {
+        // A freshly persisted decimal can come back as 21.000 instead of 21.
+        const equivalent = saved.updatedAt === data.updatedAt &&
+          saved.status === data.status && saved.reviewRequired === data.reviewRequired && saved.termsLocked === data.termsLocked &&
+          Number(saved.outstandingQuantity) === Number(data.outstandingQuantity) &&
+          Number(saved.confirmedQuantity) === Number(data.confirmedQuantity) &&
+          Number(saved.completedQuantity) === Number(data.completedQuantity) &&
+          JSON.stringify(saved.pendingOfferIds) === JSON.stringify(data.pendingOfferIds);
+        if (equivalent) {
           setSaved(data);
         } else {
           setRemote(data);
@@ -97,21 +130,7 @@ export function RequirementFormPage() {
         return;
       }
       setSaved(data);
-      setForm({
-        category: data.category,
-        material: data.material,
-        unit: data.unit,
-        quantity: data.quantity,
-        minimumQuality: data.minimumQuality,
-        minPrice: data.minPrice,
-        maxPrice: data.maxPrice,
-        start: data.requiredFrom ?? '',
-        end: data.requiredBy ?? '',
-        location: data.location,
-        latitude: data.latitude ?? '',
-        longitude: data.longitude ?? '',
-        description: data.description ?? '',
-      });
+      setForm(toForm(data));
     } catch (err) {
       if (obsolete(signal)) return;
       setUnavailable(true);
@@ -137,7 +156,41 @@ export function RequirementFormPage() {
       (form.description.trim() || '') !== (saved.description ?? '')
     : false;
 
-  const markSaved = useDraftGuard(isDirty || (!saved && JSON.stringify(form) !== JSON.stringify(initialForm)));
+  const [importBusy,setImportBusy] = useState(false);
+  const [importDirty,setImportDirty] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [notePreview,setNotePreview] = useState<TextPreview>();
+  const [draftPreview,setDraftPreview] = useState<TextPreview>();
+  const pendingPreview = !!(notePreview || draftPreview);
+  const audioBusy = draftBusy || noteBusy;
+  const ask = useDecision();
+  useLayoutEffect(() => {
+    if (saved?.id === id) return;
+    setNotes('');
+    setNotePreview(undefined);
+    setDraftPreview(undefined);
+    setForm(initialForm);
+    setSaved(null);
+    setRemote(null);
+    setUnavailable(false);
+    setFieldErrors({});
+    setFormError(null);
+    setSuccessMessage(null);
+  }, [id]);
+  const changed = isDirty || (!saved && JSON.stringify(form) !== JSON.stringify(initialForm));
+  const dirty = Boolean(notes.trim()) || changed || pendingPreview;
+  const recovery = useEditorRecovery('requirement', id, !id ? 'new' :
+    saved?.id === id ? saved.updatedAt : undefined,
+    form, notes, dirty, {notePreview,draftPreview}, (values,text,previews) => {
+      setNotePreview(previews.notePreview ?? undefined);
+      setDraftPreview(previews.draftPreview ?? undefined);
+      setForm(prev=>({...prev,...values}));
+      setNotes(text);
+      setFormError(null);
+      setFieldErrors({});
+    });
 
   const validate = (): Record<string, string> => {
     const errors: Record<string, string> = {};
@@ -164,11 +217,34 @@ export function RequirementFormPage() {
     return errors;
   };
 
-  const handleSave = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const blocked = saving || publishing || unavailable || !!remote || saved?.status === 'CLOSED' || (isEditing && saved?.id !== id);
+  const businessDraft = !pendingPreview && changed && (!id || saved?.status === 'DRAFT') && !Object.keys(validate()).length;
+  const canKeep = dirty && !blocked && !importDirty && !audioBusy && !importBusy && recovery.ready;
+  const markSaved = useDraftGuard(dirty || audioBusy || importDirty || saving, {
+    busy: saving || publishing,
+    editorState: JSON.stringify([id,form,notes,notePreview,draftPreview,saved?.updatedAt,businessDraft]),
+    message: canKeep ? (businessDraft
+      ? 'Save a business draft without publishing. Any AI drafting text stays private for 24 hours.'
+      : 'Save these edits privately for 24 hours. No business record or published quantity will change.')
+      : 'Discard unsaved edits, including any document corrections? Saved records will remain.',
+    discard: () => recovery.leave(false),
+    save: !canKeep ? undefined : async () => {
+      if (businessDraft) await handleSave();
+      else await recovery.leave(true);
+    },
+  });
+
+  async function handleSave(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    const leaving = !event;
+    if (leaving && (blocked || !recovery.ready || importBusy || audioBusy)) throw new Error('Review current changes before saving.');
     if (unavailable || remote || saving || saved?.status === 'CLOSED' || (isEditing && saved?.id !== id)) return;
     setSuccessMessage(null);
     setFormError(null);
+    if (pendingPreview || audioBusy) {
+      setFormError('Finish the AI request or review the text preview before saving.'); return;
+    }
+    if (importBusy) {setFormError('Wait for the document request to finish or cancel it first.');return;}
     const errors = validate();
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -176,6 +252,8 @@ export function RequirementFormPage() {
       return;
     }
 
+    if (importDirty && !await ask({title:'Save the manual draft and leave this page?',
+      message:'Unsaved document corrections will be lost. Saved imports will remain.',confirm:'Save manual draft'})) return;
     setSaving(true);
     setFieldErrors({});
     try {
@@ -196,17 +274,23 @@ export function RequirementFormPage() {
         description: form.description.trim() || null,
       };
       if (isEditing && id) {
-        const updated = await updateRequirement(id, payload);
+        const updated = await recovery.commit(leaving, options => updateRequirement(id, payload, options));
+        if (leaving) return;
         if (!currentView()) return;
         setSaved(updated);
+        setRemote(prev=>prev?.updatedAt===updated.updatedAt ? null : prev);
+        setForm(toForm(updated));
         setSuccessMessage('Requirement updated.');
       } else {
-        const created = await createRequirementDraft(payload);
+        const created = await recovery.commit(leaving, options => createRequirementDraft(payload, options));
+        if (leaving) return;
         if (!currentView()) return;
         setSaved(created);
-        markSaved();
+        setForm(toForm(created));
+        const destination = `/requirements/${created.id}/edit`;
+        markSaved(destination);
         setSuccessMessage('Draft saved. Review and publish when ready.');
-        navigate(`/requirements/${created.id}/edit`, { replace: true });
+        navigate(destination, { replace: true });
       }
     } catch (err) {
       if (!currentView()) return;
@@ -220,10 +304,11 @@ export function RequirementFormPage() {
           if (currentView()) setFormError(extractErrorMessage(refreshError));
         }
       }
+      if (leaving) throw err;
     } finally {
       setSaving(false);
     }
-  };
+  }
 
   const handlePublish = async () => {
     if (!saved) return;
@@ -233,6 +318,7 @@ export function RequirementFormPage() {
       const updated = await publishRequirement(saved.id);
       if (!currentView()) return;
       setSaved(updated);
+      setNotes('');
       setPublishOpen(false);
       setSuccessMessage('Requirement published and now active.');
     } catch (err) {
@@ -249,14 +335,15 @@ export function RequirementFormPage() {
         title={isEditing ? 'Edit requirement' : 'Create requirement'}
         description="Specify the material, quantity, minimum quality grade, and target INR price range."
         action={
-          <Link to="/requirements">
-            <Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" />}>
-              Back to requirements
-            </Button>
-          </Link>
+          <ActionLink to="/requirements" variant="secondary"><ArrowLeft className="h-4 w-4" />Back to requirements</ActionLink>
         }
       />
 
+      {recovery.banner}
+      <fieldset className="min-w-0 space-y-6" disabled={!recovery.ready}>
+      {!isEditing && <fieldset disabled={saving} className="min-w-0">
+        <DocumentImport target="REQUIREMENT" onDirty={setImportDirty} onBusy={setImportBusy} />
+      </fieldset>}
       {loading && (
         <div role="status" className="flex items-center gap-2 py-8 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
@@ -291,6 +378,10 @@ export function RequirementFormPage() {
           {(!saved || saved.status === 'DRAFT') && (
             <AiAssistPanel
               targetType="REQUIREMENT"
+              notes={notes} setNotes={setNotes} onBusy={setDraftBusy} preview={draftPreview} setPreview={setDraftPreview}
+              onUseNotes={text=>setForm(prev=>({...prev,description:text}))}
+              fields={form}
+              disabled={saving || publishing || unavailable || Boolean(remote)}
               onApplyDraft={(draft: DraftResponse) => {
                 setForm((prev) => ({
                   ...prev,
@@ -320,7 +411,7 @@ export function RequirementFormPage() {
             </div>
 
             <form onSubmit={handleSave} noValidate>
-              <fieldset disabled={unavailable || Boolean(remote) || saved?.status === 'CLOSED' || (isEditing && saved?.id !== id)} className="space-y-4">
+              <fieldset disabled={saving || publishing || unavailable || Boolean(remote) || saved?.status === 'CLOSED' || (isEditing && saved?.id !== id)} className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <FormField id="req-category" label="Category" required error={fieldErrors.category}>
                   <select
@@ -495,20 +586,14 @@ export function RequirementFormPage() {
                 </FormField>
               </div>
 
-              <FormField
-                id="req-description"
-                label="Notes"
-                hint="Optional specifications or delivery instructions."
-                error={fieldErrors.description}
-              >
-                <textarea
-                  id="req-description"
-                  rows={4}
-                  value={form.description}
-                  onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
-                  className={fieldInputClass}
-                />
-              </FormField>
+              <NotesField preview={notePreview} setPreview={setNotePreview} onBusy={setNoteBusy}
+                disabled={blocked} id="req-description" listing={false} value={form.description}
+                error={fieldErrors.description} change={description=>setForm(prev=>({...prev,description}))}/>
+
+              {pendingPreview && <p role="status" className="text-sm text-secondary">Apply or dismiss the preview in {draftPreview?'Create with AI':'Notes'} before saving. It is included in private recovery.</p>}
+
+              <ConsistencyCheck target="REQUIREMENT" id={id} fields={form} revision={saved?.updatedAt}
+                disabled={unavailable || Boolean(remote) || saving || saved?.status === 'CLOSED'} />
 
               <div className="flex flex-col items-end gap-2 pt-2">
                 {saved?.status === 'DRAFT' && isDirty && (
@@ -517,13 +602,13 @@ export function RequirementFormPage() {
                   </p>
                 )}
                 <div className="flex flex-wrap justify-end gap-2">
-                  <Button type="submit" isLoading={saving}>
+                  <Button type="submit" disabled={pendingPreview || audioBusy} isLoading={saving}>
                     {isEditing ? 'Save changes' : 'Save draft'}
                   </Button>
                   {saved?.status === 'DRAFT' && (
                     <Button
                       variant="secondary"
-                      disabled={isDirty || saving}
+                      disabled={pendingPreview || audioBusy || isDirty || saving}
                       onClick={() => setPublishOpen(true)}
                     >
                       Publish requirement
@@ -537,10 +622,12 @@ export function RequirementFormPage() {
         </>
       )}
 
+      </fieldset>
       <ConfirmDialog
         open={publishOpen}
         title="Confirm publication"
-        description="Publish this requirement with the current details?"
+        description={'Publish this requirement with the current details?' +
+          (notes.trim() ? ' Your separate AI drafting text will be discarded.' : '')}
         confirmLabel="Publish"
         isLoading={publishing}
         onConfirm={() => void handlePublish()}

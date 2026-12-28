@@ -51,4 +51,4 @@ export function FormField({
 }
 
 export const fieldInputClass =
-  'w-full min-h-[44px] rounded-[10px] border border-border-subtle bg-white px-3 py-2 text-sm text-ink placeholder:text-secondary/70 transition-colors focus:border-emerald focus:outline-none focus:ring-2 focus:ring-emerald/20 disabled:bg-canvas disabled:text-secondary';
+  'w-full min-h-[44px] rounded-[10px] border border-border-subtle bg-white px-3 py-2 text-sm text-ink placeholder:text-secondary transition-colors focus:border-forest focus:outline-none focus:ring-2 focus:ring-forest/30 disabled:bg-canvas disabled:text-secondary';
