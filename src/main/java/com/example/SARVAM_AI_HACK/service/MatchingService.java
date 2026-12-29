@@ -71,6 +71,12 @@ public class MatchingService {
             int page,
             int size
     ) {
+        return findMatches(requirementId, principal, page, size, Map.of());
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<MatchResponse> findMatches(UUID requirementId, AuthenticatedUser principal,
+                                                   int page, int size, Map<String,String> filters) {
         BuyerRequirement requirement = activeRequirement(requirementId, principal);
         var demand = RequirementDemand.load(requirementRepository, requirement);
         int safePage = Math.max(0, page);
@@ -79,7 +85,9 @@ public class MatchingService {
             return new PageResponse<>(List.of(), safePage, safeSize, 0);
         }
 
-        List<WasteListing> candidates = listingRepository.findByStatusAndCategoryAndBusinessIdNot(
+        var search = new MatchSearch(filters);
+        List<WasteListing> candidates = search.active() ? search.listings(principal.businessId(), requirement) :
+                listingRepository.findByStatusAndCategoryAndBusinessIdNot(
                 ListingStatus.ACTIVE,
                 requirement.getCategory(),
                 requirement.getBusiness().getId()
@@ -92,7 +100,7 @@ public class MatchingService {
             if (match != null) scored.add(match);
         }
 
-        scored.sort(
+        if (!search.explicitOrder()) scored.sort(
                 Comparator.comparingInt((ScoredMatch m) -> m.response().score()).reversed()
                         .thenComparing(ScoredMatch::comparableUnitPrice)
                         .thenComparing(ScoredMatch::listingId)
@@ -143,6 +151,30 @@ public class MatchingService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<DistinctMatchResponse> findDistinctMatches(AuthenticatedUser principal, int page, int size) {
+        return findDistinctMatches(principal, page, size, Map.of());
+    }
+
+    // Use the same available stock, date, owner exclusion and unit rules as discovery.
+    private final class MatchSearch {
+        final Map<String,String> params;
+        MatchSearch(Map<String,String> input) {
+            params = new HashMap<>(input);
+            for (var k : List.of("page","size","scope","requirementId","view")) params.remove(k);
+        }
+        boolean explicitOrder() { return params.containsKey("sort"); }
+        boolean active() { return !params.isEmpty(); }
+        List<WasteListing> listings(UUID owner, BuyerRequirement requirement) {
+            var query = new InventoryQuery(params, InventoryQuery.Kind.MARKET, calendar);
+            var spec = query.<WasteListing>filter(owner);
+            if (requirement != null) spec = spec.and((root,q,cb) -> cb.equal(root.get("category"), requirement.getCategory()));
+            return listingRepository.findAll(spec, query.order());
+        }
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<DistinctMatchResponse> findDistinctMatches(AuthenticatedUser principal, int page, int size,
+                                                                  Map<String,String> filters) {
+        var search = new MatchSearch(filters);
         int safePage = Math.max(0, page);
         int safeSize = clampSize(size);
         List<BuyerRequirement> requirements = requirementRepository.findByBusinessIdAndStatus(
@@ -152,8 +184,8 @@ public class MatchingService {
         var links = requirementRepository.links(requirements.stream().map(BuyerRequirement::getId).toList());
         Map<UUID, List<RequirementRepository.Link>> linksByRequirement = links.stream()
                 .collect(java.util.stream.Collectors.groupingBy(RequirementRepository.Link::getRequirementId));
-        List<WasteListing> candidates = listingRepository.findByStatusAndBusinessIdNot(
-                ListingStatus.ACTIVE, principal.businessId());
+        List<WasteListing> candidates = search.active() ? search.listings(principal.businessId(), null) :
+                listingRepository.findByStatusAndBusinessIdNot(ListingStatus.ACTIVE, principal.businessId());
         if (candidates.isEmpty()) return new PageResponse<>(List.of(), safePage, safeSize, 0);
         var reservations = ListingAvailability.reservations(dealRepository, candidates);
         Map<UUID, DistinctScoredMatch> bestByListing = new HashMap<>();
@@ -169,7 +201,9 @@ public class MatchingService {
                         (left, right) -> DISTINCT_ORDER.compare(left, right) <= 0 ? left : right);
             }
         }
-        List<DistinctScoredMatch> ranked = bestByListing.values().stream().sorted(DISTINCT_ORDER).toList();
+        List<DistinctScoredMatch> ranked = search.explicitOrder()
+                ? candidates.stream().map(l -> bestByListing.get(l.getId())).filter(java.util.Objects::nonNull).toList()
+                : bestByListing.values().stream().sorted(DISTINCT_ORDER).toList();
         int fromIndex = (int) Math.min((long) safePage * safeSize, ranked.size());
         int toIndex = Math.min(fromIndex + safeSize, ranked.size());
         List<DistinctMatchResponse> items = ranked.subList(fromIndex, toIndex).stream()

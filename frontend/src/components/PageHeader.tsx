@@ -1,3 +1,4 @@
+import { useLanguage } from '../i18n/locale';
 import type { ReactNode } from 'react';
 
 export interface PageHeaderProps {
@@ -7,10 +8,11 @@ export interface PageHeaderProps {
 }
 
 export function PageHeader({ title, description, action }: PageHeaderProps) {
+  useLanguage();
   return (
-    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <div className="page-heading mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
-        <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-ink [overflow-wrap:anywhere] sm:text-[32px]">
+        <h1 className="text-[26px] font-bold leading-tight tracking-tight text-ink [overflow-wrap:anywhere] sm:text-[32px]">
           {title}
         </h1>
         {description && (
@@ -19,7 +21,7 @@ export function PageHeader({ title, description, action }: PageHeaderProps) {
           </p>
         )}
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="min-w-0 sm:max-w-[50%]">{action}</div>}
     </div>
   );
 }

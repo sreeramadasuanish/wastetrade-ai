@@ -65,6 +65,7 @@ public class ListingService {
         listing.setAvailableUntil(dates.end());
         listing.setBusiness(business);
         listing.setCreatedBy(user);
+        MaterialPolicy.check(request.material(), request.description());
         listing.setCategory(request.category());
         listing.setMaterial(request.material().trim());
         listing.setUnit(request.unit());
@@ -156,6 +157,7 @@ public class ListingService {
             throw new ConflictException("Use the dedicated pause or resume action to change status.");
         }
 
+        MaterialPolicy.check(request.material(), request.description());
         listing.setCategory(request.category());
         listing.setMaterial(trimmedMaterial);
         listing.setUnit(request.unit());
@@ -180,6 +182,7 @@ public class ListingService {
         if (listing.getStatus() != expected) {
             throw new ConflictException("Listing status changed. Refresh and review the listing.");
         }
+        if (!paused) MaterialPolicy.check(listing.getMaterial(), listing.getDescription());
         listing.setStatus(paused ? ListingStatus.PAUSED : ListingStatus.ACTIVE);
         listingRepository.flush();
         live.listing(listing, listing.getStatus() == ListingStatus.DRAFT);
@@ -196,6 +199,7 @@ public class ListingService {
             throw new ConflictException("Add a positive quantity before publishing.");
         }
         new BusinessDates(listing.getAvailableFrom(), listing.getAvailableUntil()).checkPublish(calendar.clock());
+        MaterialPolicy.check(listing.getMaterial(), listing.getDescription());
         listing.setStatus(ListingStatus.ACTIVE);
         listing = listingRepository.save(listing);
         listingRepository.flush();

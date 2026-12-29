@@ -14,6 +14,7 @@ const local=cleanEnvironment(process.env);
 const ai6=process.argv.includes('--ai6');
 const s5=ai6 && process.argv.includes('--only=s5');
 const pres6=ai6 && (process.argv.includes('--only=pres6') || process.argv.includes('--only=s6'));
+const productionUI=pres6 && process.argv.includes('--production-ui');
 const mode5=s5 && process.env.S5_CASES;
 const allOff=ai6 && process.argv.includes('--upgrade');
 const ai5=ai6 || process.argv.includes('--ai5');
@@ -119,7 +120,8 @@ try {
   if(ai4)commonServerArgs.push('--ai.negotiation.enabled=true');
   if(ai3 || ai4)commonServerArgs.push('--ai.check.enabled=true','--ai.documents.enabled=true','--ai.search.enabled=true','--ai.insights.enabled=true');
   if(allOff)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!a.startsWith('--ai.')));
-  if(pres6)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!/^--(live\.evaluation|calendar\.evaluation|ai\.\w+\.enabled)=/.test(a)),'--spring.profiles.active=local');
+  if(productionUI)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!/^--(live|calendar)\.evaluation=/.test(a)));
+  else if(pres6)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!/^--(live\.evaluation|calendar\.evaluation|ai\.\w+\.enabled)=/.test(a)),'--spring.profiles.active=local');
   if (mode5==='off' || mode5==='mixed') {
     commonServerArgs[0]='--calendar.evaluation=false';
     if(mode5==='off'){
@@ -139,7 +141,7 @@ try {
       : boundary ? ['-Xmx384m','-XX:TieredStopAtLevel=1','-Dloader.path='+resolve(ai4 || ai2 || e7 || process.env.WT_TEST_JAR?.includes('e7-build')?resolve(artifact,'../test-classes'):e6?'target/e6-build/target/test-classes':'target/e3-build/target/test-classes'),'-Dfixture.clock='+dir+'/instant',
           '-cp',artifact,'org.springframework.boot.loader.launch.PropertiesLauncher','--spring.profiles.active=e3-clock',...serverArgs]
       : [...(ai1?['-Xmx384m','-XX:TieredStopAtLevel=1']:[]),'-jar',artifact,...serverArgs],
-    {...local,DB_URL:jdbc,DB_USER:env.PGUSER,
+    {...local,...(productionUI?{LIVE_EVALUATION:'true',CALENDAR_EVALUATION:'true'}:{}),DB_URL:jdbc,DB_USER:env.PGUSER,
       DB_PASSWORD:env.PGPASSWORD,SPRING_DATASOURCE_PASSWORD:env.PGPASSWORD,JWT_SECRET:secret,SARVAM_API_KEY:'test-only'},'.','api');
   };
   if((ai3 || ai6) && process.argv.includes('--upgrade'))commonServerArgs.push('--spring.flyway.target=3','--spring.jpa.hibernate.ddl-auto=none');
@@ -155,14 +157,14 @@ try {
   };
   // Load trials need a stable development bundle without Vite's independent reload socket.
   // Keep evaluation local to the run directory. Never modify frontend/dist or release flags.
-  const stableUI=allOff || e7 && loadMode && process.argv.includes('--stable-ui');
+  const stableUI=productionUI || allOff || e7 && loadMode && process.argv.includes('--stable-ui');
   const frontend=start(process.execPath,stableUI?['--input-type=module','-e',
     `import {build,preview} from 'vite';
-     const buildOptions={outDir:process.env.WT_UI_ROOT,minify:false};
+     const buildOptions={outDir:process.env.WT_UI_ROOT,minify:${productionUI}};
      await build({mode:process.env.NODE_ENV,build:buildOptions});
      await preview({build:buildOptions,preview:{host:'127.0.0.1',port:${5173+offset},strictPort:true}});`]:loadMode?['--input-type=module','-e',
     `import {createServer} from 'vite'; const s=await createServer({server:{host:'127.0.0.1',port:${5173+offset},strictPort:true,hmr:false,watch:null}}); await s.listen()`]:['node_modules/vite/bin/vite.js','--host',host,'--port',String(5173+offset),'--strictPort'],
-    {...local,...(stableUI?{NODE_ENV:allOff?'production':'development',WT_UI_ROOT:resolve(dir,'ui')}:{}),VITE_API_BASE_URL:api,...(pres6?{}:{VITE_CALENDAR_EVALUATION:String(ai1||e3||e4||e5||e7),VITE_LIVE_EVALUATION:String(live && mode5!=='client')})},'frontend','vite');
+    {...local,...(stableUI?{NODE_ENV:allOff||productionUI?'production':'development',WT_UI_ROOT:resolve(dir,'ui')}:{}),VITE_API_BASE_URL:api,...(pres6?{}:{VITE_CALENDAR_EVALUATION:String(ai1||e3||e4||e5||e7),VITE_LIVE_EVALUATION:String(live && mode5!=='client')})},'frontend','vite');
   await Promise.all([ready(backend,api),ready(frontend,ui)]);
   if(process.argv.includes('--stage7')){
     for(let i=0;i<60&&sql("select to_regclass('public.flyway_schema_history') is not null")!=='t';i++) await wait(250);

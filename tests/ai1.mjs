@@ -162,7 +162,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
 
   if(!phase || phase==='descriptions'){
     const market=await open('buyer','/profile');
-    await market.getByLabel('Preferred language').selectOption('hi-IN');
+    await market.getByLabel('Interface language').waitFor();
     await market.goto(ui+'/marketplace?q=Copper&sort=oldest');
     const detail='**/api/v1/listings/'+l.id;
     let reads=0;
@@ -172,6 +172,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     assert.equal(reads,0);
     await btn(market,'View notes').press('Enter');
     await market.getByText(item.description,{exact:true}).waitFor();
+    await market.getByLabel('Translate to').selectOption('hi-IN');
     assert.equal(reads,1);
     assert.equal(calls.length,paid);
     await btn(market,'Translate').click();

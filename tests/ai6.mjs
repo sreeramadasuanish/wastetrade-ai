@@ -9,6 +9,7 @@ import {provider as voice} from './ai5.mjs';
 export {attach} from './ai5.mjs';
 
 const calls=[],errors=[];
+export const dictation={mode:'ok',count:0};
 let fault,gate;
 let truncate=false;
 export function truncateNextInsights(){truncate=true;}
@@ -36,6 +37,27 @@ export async function provider(req,res){
     const problem=fault;fault=undefined;
     if(gate){const g=gate;gate=null;await g;}
     if(problem){res.writeHead(problem);res.end('{}');return;}
+    if(path==='/v2/dictate'){
+      dictation.count++;
+      assert.equal(req.headers['api-subscription-key'],'test-only');
+      const body=raw.toString('latin1');
+      assert.match(body,/name="file"; filename="recording.wav"/);
+      assert.match(body,/name="style"[\s\S]*"preset":"clean"/);
+      assert.match(body,/name="language_code"[\s\S]*auto/);
+      assert.doesNotMatch(body,/name="model"|Private notes/);
+      const mode=dictation.mode;
+      if(mode==='hint'){
+        assert.match(body,/name="vocabulary"/);
+        assert.ok(body.includes('"word":"Pune"') && body.includes('"sounds_like":["Pun"]'));
+      }else assert.doesNotMatch(body,/name="vocabulary"/);
+      if(mode==='delay')await wait(1100);
+      if(mode==='failure'){res.writeHead(503);res.end('{}');return;}
+      const transcript=mode==='hint'?'Um, 500 kg copper in Pun at 12 rupees.':'Um, 500 kg copper in Pune at 12 rupees.';
+      res.setHeader('content-type','application/json');
+      res.end(JSON.stringify({transcript,language_code:'en-IN',text:mode==='raw'?transcript:'500 kg copper in Pune at ₹12.',
+        degraded:mode==='raw'?'timeout':null}));
+      return;
+    }
     if(path.startsWith('/doc-ai/')||path==='/v2/systemone')return editor(replay,res);
     if(path.startsWith('/api/app-runtime/'))return voice(replay,res);
     if(path!=='/v2/chat/completions')return reading(replay,res);

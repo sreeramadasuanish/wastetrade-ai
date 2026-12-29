@@ -32,6 +32,7 @@ public class ReadingController {
         var options = new java.util.HashMap<>(Map.of("descriptions", readingOptions.descriptions(), "speech", readingOptions.speech()));
         if (discovery.searchEnabled()) options.put("search",true);
         if (discovery.insightsEnabled()) options.put("insights",true);
+        if (editors.dictation()) options.put("dictate",true);
         if (editors.checks()) options.put("check",true);
         if (editors.documents()) options.put("documents",true);
         if (voice.enabled()) options.put("chat",true);

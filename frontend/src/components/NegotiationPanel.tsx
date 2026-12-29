@@ -1,3 +1,5 @@
+import { translate as ui, aiLanguage, useLanguage } from '../i18n/locale';
+import { MaterialTranslation } from './MaterialTranslation';
 import {useLayoutEffect, useRef, useState} from 'react';
 import {isAxiosError} from 'axios';
 import {Sparkles} from 'lucide-react';
@@ -23,12 +25,15 @@ type Draft={quantity:string;pricePerUnit:string};
 type Props={context:AssistantContext; draft?:Draft; apply?:(terms:Draft,applied:AppliedTerms)=>void};
 
 export function NegotiationPanel(props:Props) {
-  const {negotiation,language}=useReading();
+  const {negotiation}=useReading();
+  useLanguage();
+  const language=aiLanguage();
   if (!negotiation) return null;
-  return <Panel key={JSON.stringify([props.context.version,props.draft,language])} {...props} locale={language||'en-IN'} />;
+  return <Panel key={JSON.stringify([props.context.version,props.draft])} {...props} locale={language} />;
 }
 
 function Panel({context,draft,apply,locale}:Props & {locale:string}) {
+  useLanguage();
   const [budget,setBudget]=useState(false);
   const [result,setResult]=useState<NegotiationPreview>();
   const [busy,setBusy]=useState(false);
@@ -49,9 +54,10 @@ function Panel({context,draft,apply,locale}:Props & {locale:string}) {
     setError('');
   }
   useLayoutEffect(()=>{
+    reset();
     const off=observe(h=>{if(h?.type==='MARKET_DAY')reset();});
     return ()=>{off();active.current?.abort();};
-  },[]);
+  },[locale]);
 
   async function run(useTerms=false) {
     if(active.current)return;
@@ -82,47 +88,48 @@ function Panel({context,draft,apply,locale}:Props & {locale:string}) {
     }
   }
 
-  return <section aria-label={summary?'Negotiation summary':'Optional AI suggestion'}
+  return <section aria-label={summary?ui('Negotiation summary'):ui('Optional AI suggestion')}
     className="min-w-0 space-y-3 rounded-xl border border-border-subtle bg-white p-4 text-sm">
     <div className="flex flex-wrap items-center gap-2">
       {!result && <Button variant="secondary" icon={<Sparkles size={16}/>} isLoading={busy} onClick={()=>run()}>
-        {busy?'Preparing…':error?'Retry '+label.toLowerCase():label}
+        {busy?ui('Preparing…'):error?ui('Retry ')+label.toLowerCase():ui(label)}
       </Button>}
-      {busy && <Button variant="ghost" onClick={reset}>Cancel request</Button>}
-      {result && !busy && <Button variant="ghost" onClick={reset}>Dismiss</Button>}
-      <span className="text-xs text-secondary">{summary?'AI highlights from this thread':'Optional AI help · Review before sending'}</span>
+      {busy && <Button variant="ghost" onClick={reset}>{ui("Cancel request")}</Button>}
+      {result && !busy && <Button variant="ghost" onClick={reset}>{ui("Dismiss")}</Button>}
+      <span className="text-xs text-secondary">{summary?ui('AI highlights from this thread'):ui('Optional AI help · Review before sending')}</span>
     </div>
     {!summary && context.canCheckBudget && <label className="flex min-h-10 items-center gap-2">
       <input type="checkbox" checked={budget} disabled={busy} onChange={e=>{reset();setBudget(e.target.checked);}}/>
-      Check against my linked budget privately
+      {ui("Check against my linked budget privately")}
     </label>}
     <div role="status" className="space-y-2 break-words">
-      {busy && <p>{confirm?'Checking current terms…':'Working on your request. Cancelling may leave the provider request running.'}</p>}
-      {error && <p role="alert" className="text-error">{error} You can continue manually.</p>}
+      {busy && <p>{confirm?ui('Checking current terms…'):ui('Working on your request. Cancelling may leave the provider request running.')}</p>}
+      {error && <p role="alert" className="text-error">{ui(error)} {ui("You can continue manually.")}</p>}
       {result && <>
         {result.terms && <div className="space-y-1 rounded-xl bg-mint p-3 text-forest">
-          <p className="font-semibold">{result.terms.quantity} {result.unit} at INR {result.terms.pricePerUnit} / {result.unit}</p>
-          <p>Estimated total INR {result.terms.total}</p>
-          <p>Listed INR {result.listingPrice} · Available {result.available} {result.unit} · Limit {result.maximum} {result.unit}</p>
+          <p className="font-semibold">{result.terms.quantity} {ui(result.unit)} {ui("at INR")} {result.terms.pricePerUnit} / {ui(result.unit)}</p>
+          <p>{ui("Estimated total INR")} {result.terms.total}</p>
+          <p>{ui("Listed INR")} {result.listingPrice} {ui("· Available")} {result.available} {ui(result.unit)} {ui("· Limit")} {result.maximum} {ui(result.unit)}</p>
         </div>}
         {summary && <div className="space-y-1">
-          <p className="font-semibold">{result.earlierRevisions?'Most recent revisions':'Revision summary'}</p>
+          <p className="font-semibold">{result.earlierRevisions?ui('Most recent revisions'):ui('Revision summary')}</p>
           <ol className="space-y-1">
             {result.revisions.map((rev,i)=><li key={rev.id}>
-              {i===result.revisions.length-1?'Latest · ':''}{rev.party} · {rev.quantity} {result.unit} at INR {rev.pricePerUnit} · {rev.status}
+              {i===result.revisions.length-1?ui('Latest · '):''}{rev.party} · {rev.quantity} {ui(result.unit)} {ui("at INR")} {rev.pricePerUnit} · {ui(rev.status)}
             </li>)}
           </ol>
           <p className="font-medium">{result.nextAction}</p>
         </div>}
         <p>{result.explanation}</p>
+        <MaterialTranslation name={result.explanation} explanation/>
       </>}
     </div>
     {result?.terms && apply && <Button disabled={busy} onClick={()=>{
       if(draft?.quantity.trim() || draft?.pricePerUnit.trim())setConfirm(true);
       else void run(true);
-    }}>Apply suggestion</Button>}
-    {confirm && <ConfirmDialog open title="Replace draft terms?"
-      description="Replace the quantity and price in this form? You can edit them again before sending."
-      confirmLabel="Replace terms" onConfirm={()=>run(true)} onCancel={()=>setConfirm(false)} isLoading={busy}/>}
+    }}>{ui("Apply suggestion")}</Button>}
+    {confirm && <ConfirmDialog open title={ui("Replace draft terms?")}
+      description={ui("Replace the quantity and price in this form? You can edit them again before sending.")}
+      confirmLabel={ui("Replace terms")} onConfirm={()=>run(true)} onCancel={()=>setConfirm(false)} isLoading={busy}/>}
   </section>;
 }

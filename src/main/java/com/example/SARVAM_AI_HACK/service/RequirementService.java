@@ -119,6 +119,7 @@ public class RequirementService {
             throw new ConflictException("Only draft requirements can be published.");
         }
         new BusinessDates(requirement.getRequiredFrom(), requirement.getRequiredBy()).checkPublish(calendar.clock());
+        MaterialPolicy.check(requirement.getMaterial(), requirement.getDescription());
         requirement.setStatus(RequirementStatus.ACTIVE);
         requirement = requirementRepository.save(requirement);
         requirementRepository.flush();
@@ -147,6 +148,7 @@ public class RequirementService {
     }
 
     private void applyFields(BuyerRequirement requirement, RequirementRequest request) {
+        MaterialPolicy.check(request.material(), request.description());
         requirement.setCategory(request.category());
         requirement.setMaterial(request.material().trim());
         requirement.setUnit(request.unit());

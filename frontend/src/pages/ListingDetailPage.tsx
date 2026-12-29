@@ -1,3 +1,7 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { MaterialTranslation } from '../components/MaterialTranslation';
+import { categoryName } from '../utils/categories';
+import { useToast } from '../context/ToastContext';
 import { ItemNotes, CompanyName } from '../components/InventorySummary';
 import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
@@ -40,6 +44,8 @@ export function ListingDetailPage() {
 }
 
 function ListingDetail({ id }: { id: string }) {
+  useLanguage();
+  const notify = useToast();
   const [searchParams] = useSearchParams();
   const requirementId = searchParams.get('requirementId');
   const { user } = useAuth();
@@ -98,6 +104,7 @@ function ListingDetail({ id }: { id: string }) {
       if (!currentView() || window.location.pathname + window.location.search !== routeAtSubmit) return;
       const destination = `/offers/${created.id}`;
       markSaved(destination);
+      notify('offerSent', created.id);
       navigate(destination);
     } catch (err) {
       if (!currentView()) return;
@@ -123,18 +130,18 @@ function ListingDetail({ id }: { id: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={unavailable ? 'Listing unavailable' : listing?.material ?? 'Listing details'}
+        title={unavailable ? ui('Listing unavailable') : listing?.material ?? ui('Listing details')}
         description={
-          listing && !unavailable ? `${listing.category} · Grade ${listing.quality}` : undefined
+          listing && !unavailable ? `${ui(categoryName(listing.category))} · ${ui("Grade")} ${listing.quality}` : undefined
         }
         action={
           <div className="flex flex-wrap gap-2">
-            <ActionLink to={backPath}><ArrowLeft size={16} aria-hidden/>{backLabel}</ActionLink>
+            <ActionLink to={backPath}><ArrowLeft size={16} aria-hidden/>{ui(backLabel)}</ActionLink>
             {!error && isOwner &&
               listing &&
               listing.status !== 'CLOSED' &&
               listing.status !== 'REMOVED' && (
-                <ActionLink variant="primary" to={'/listings/'+listing.id+'/edit'}><Pencil size={16} aria-hidden/>Edit listing</ActionLink>
+                <ActionLink variant="primary" to={'/listings/'+listing.id+'/edit'}><Pencil size={16} aria-hidden/>{ui("Edit listing")}</ActionLink>
               )}
           </div>
         }
@@ -143,32 +150,32 @@ function ListingDetail({ id }: { id: string }) {
       {loading && (
         <div role="status" className="flex items-center gap-2 py-12 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading listing details…</span>
+          <span>{ui("Loading listing details…")}</span>
         </div>
       )}
 
       {!loading && error && (
         <InlineAlert
           tone="error"
-          title="Could not load listing"
+          title={ui("Could not load listing")}
           action={
             <Button variant="secondary" onClick={() => void refreshView()}>
-              Retry
+              {ui("Retry")}
             </Button>
           }
         >
-          {error}
+          {ui(error)}
         </InlineAlert>
       )}
 
       {uncertain && (
-        <InlineAlert tone="warning" title="Submission not confirmed">
-          {offerError} <Link className="underline" to={'/offers?view=history&direction=sent&listingId=' + id}>Review sent offers</Link>
+        <InlineAlert tone="warning" title={ui("Submission not confirmed")}>
+          {ui(offerError)} <Link className="underline" to={'/offers?view=history&direction=sent&listingId=' + id}>{ui("Review sent offers")}</Link>
         </InlineAlert>
       )}
       {attemptedTerms && !canMakeOffer && (
-        <InlineAlert tone="warning" title="Entered offer terms">
-          Your attempted terms were {attemptedTerms.quantity} {attemptedTerms.unit} at {formatInr(attemptedTerms.pricePerUnit)} per {attemptedTerms.unit}.
+        <InlineAlert tone="warning" title={ui("Entered offer terms")}>
+          {ui("Your attempted terms were")} {attemptedTerms.quantity} {ui(attemptedTerms.unit)} {ui("at")} {formatInr(attemptedTerms.pricePerUnit)} {ui("per")} {ui(attemptedTerms.unit)}.
         </InlineAlert>
       )}
 
@@ -185,7 +192,8 @@ function ListingDetail({ id }: { id: string }) {
             </Card>
 
             <Card className="space-y-3">
-              <h2 className="text-lg font-semibold text-ink">Notes</h2>
+              <h2 className="text-lg font-semibold text-ink">{ui("Notes")}</h2>
+              {!unavailable && <MaterialTranslation name={listing.material}/>}
               {!unavailable && <ItemNotes item={listing} detail/>}
             </Card>
           </div>
@@ -194,25 +202,25 @@ function ListingDetail({ id }: { id: string }) {
             <div hidden={unavailable} className="space-y-6">
             <Card className="space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-secondary">Status</span>
-                <StatusBadge label={listing.status === 'ACTIVE' ? 'Published' : listing.status} tone={statusTone[listing.status]} />
+                <span className="text-sm font-medium text-secondary">{ui("Status")}</span>
+                <StatusBadge label={listing.status === 'ACTIVE' ? ui('Published') : ui(listing.status)} tone={statusTone[listing.status]} />
               </div>
 
               <div className="border-t border-border-subtle pt-4">
                 <p className="text-xs font-medium uppercase tracking-wide text-secondary">
-                  Price per unit
+                  {ui("Price per unit")}
                 </p>
                 <p className="mt-1 text-2xl font-semibold text-forest">
                   {formatInr(listing.pricePerUnit)}{' '}
                   <span className="text-sm font-normal text-secondary">
-                    / {listing.unit}
+                    / {ui(listing.unit)}
                   </span>
                 </p>
               </div>
 
               <dl className="space-y-2.5 border-t border-border-subtle pt-4 text-sm">
                 <div className="flex items-center justify-between gap-2">
-                  <dt className="text-secondary">{listing.eligibility.eligible ? 'Available quantity' : 'Unreserved stock'}</dt>
+                  <dt className="text-secondary">{listing.eligibility.eligible ? ui('Available quantity') : ui('Unreserved stock')}</dt>
                   <dd className="font-medium text-ink">
                     {formatQuantity(listing.availableQuantity, listing.unit)}
                   </dd>
@@ -220,13 +228,13 @@ function ListingDetail({ id }: { id: string }) {
                 {!error && isOwner && (
                   <>
                     <div className="flex items-center justify-between gap-2">
-                      <dt className="text-secondary">Reserved quantity</dt>
+                      <dt className="text-secondary">{ui("Reserved quantity")}</dt>
                       <dd className="font-medium text-ink">
                         {formatQuantity(listing.reservedQuantity, listing.unit)}
                       </dd>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <dt className="text-secondary">Remaining stock</dt>
+                      <dt className="text-secondary">{ui("Remaining stock")}</dt>
                       <dd className="font-medium text-ink">
                         {formatQuantity(listing.remainingQuantity, listing.unit)}
                       </dd>
@@ -234,39 +242,39 @@ function ListingDetail({ id }: { id: string }) {
                   </>
                 )}
                 <div className="flex items-center justify-between gap-2">
-                  <dt className="text-secondary">Quality grade</dt>
-                  <dd className="font-medium text-ink">Grade {listing.quality}</dd>
+                  <dt className="text-secondary">{ui("Quality grade")}</dt>
+                  <dd className="font-medium text-ink">{ui("Grade")} {listing.quality}</dd>
                 </div>
                 <div className="flex items-start justify-between gap-2">
                   <dt className="flex items-center gap-1 text-secondary">
                     <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Location</span>
+                    <span>{ui("Location")}</span>
                   </dt>
                   <dd className="text-right font-medium text-ink">{listing.location}</dd>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <dt className="text-secondary">Last updated</dt>
+                  <dt className="text-secondary">{ui("Last updated")}</dt>
                   <dd className="text-ink">{formatDateTime(listing.updatedAt)}</dd>
                 </div>
               </dl>
-              <DateRange eligibility={listing.eligibility} start={listing.availableFrom} end={listing.availableUntil} />
+              <DateRange detail eligibility={listing.eligibility} start={listing.availableFrom} end={listing.availableUntil} />
             </Card>
 
             <Card className="space-y-3">
               <CompanyName name={listing.businessName}/>
-              <ActionLink to={'/businesses/'+listing.businessId} className="w-full">View supplier</ActionLink>
+              <ActionLink to={'/businesses/'+listing.businessId} className="w-full">{ui("View supplier")}</ActionLink>
               {listing.status === 'ACTIVE' && Number(listing.availableQuantity) === 0 && (
                 <InlineAlert tone="warning">
                   {Number(listing.remainingQuantity) === 0
-                    ? 'Stock exhausted. No new offers can be made.'
-                    : 'All stock is currently reserved. No new offers can be made.'}
+                    ? ui('Stock exhausted. No new offers can be made.')
+                    : ui('All stock is currently reserved. No new offers can be made.')}
                 </InlineAlert>
               )}
               {listing.offerRestriction && !isOwner && Number(listing.availableQuantity) > 0 &&
-                <InlineAlert tone="warning">{listing.offerRestriction}</InlineAlert>}
+                <InlineAlert tone="warning">{ui(listing.offerRestriction)}</InlineAlert>}
               {canMakeOffer && !uncertain && !showOfferForm && (
                 <Button className="w-full" onClick={() => setShowOfferForm(true)}>
-                  Express interest
+                  {ui("Express interest")}
                 </Button>
               )}
             </Card>
@@ -274,9 +282,9 @@ function ListingDetail({ id }: { id: string }) {
             </div>
             {showOfferForm && !isOwner && (
               <Card className="space-y-3">
-                <h2 className="text-base font-semibold text-ink">Make an offer</h2>
+                <h2 className="text-base font-semibold text-ink">{ui("Make an offer")}</h2>
                 <p className="text-xs text-secondary">
-                  Propose your quantity and unit price in INR.
+                  {ui("Propose your quantity and unit price in INR.")}
                 </p>
                 <OfferTermsForm
                   assistant={{source:{listingId:listing.id,requirementId}, version:JSON.stringify([listing.revision,listing.linkedVersion,

@@ -1,3 +1,5 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { useToast } from '../context/ToastContext';
 import { ActionLink } from '../components/Button';
 import { DocumentLink } from '../components/DocumentImport';
 import { ItemNotes, RequirementLinks, RequirementOverview } from '../components/InventorySummary';
@@ -30,12 +32,13 @@ type PendingAction =
   | { type: 'close'; requirement: RequirementResponse };
 
 export function MyRequirementsPage() {
+  useLanguage();
+  const notify = useToast();
   const {user} = useAuth();
   const {query, page, setPage} = useInventoryQuery();
   const [data, setData] = useState<PageResponse<RequirementResponse> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -70,14 +73,13 @@ export function MyRequirementsPage() {
     const { type, requirement } = pendingAction;
     setBusyId(requirement.id);
     setError(null);
-    setFeedback(null);
     try {
       if (type === 'publish') {
         await publishRequirement(requirement.id);
-        setFeedback('Requirement published.');
+        notify('requirementPublished', requirement.id);
       } else {
         await closeRequirement(requirement.id);
-        setFeedback('Requirement closed.');
+        notify('requirementClosed', requirement.id);
       }
       setPendingAction(null);
       await refreshView();
@@ -92,43 +94,42 @@ export function MyRequirementsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="My Requirements"
-        description="Manage the materials your business is looking to buy."
+        title={ui("My Requirements")}
+        description={ui("Manage the materials your business is looking to buy.")}
         action={
           <div className="flex flex-wrap gap-2">
             <DocumentLink target="REQUIREMENT" />
-            <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />Create requirement</ActionLink>
+            <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />{ui("Create requirement")}</ActionLink>
           </div>
         }
       />
 
       <FilterBar kind="requirement" />
-      {feedback && <InlineAlert tone="success">{feedback}</InlineAlert>}
       {error && (
         <InlineAlert
           tone="error"
           action={
             <Button variant="secondary" onClick={() => void refreshView()}>
-              Retry
+              {ui("Retry")}
             </Button>
           }
         >
-          {error}
+          {ui(error)}
         </InlineAlert>
       )}
 
       {loading && (
         <div role="status" className="flex items-center gap-2 py-12 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading your requirements…</span>
+          <span>{ui("Loading your requirements…")}</span>
         </div>
       )}
 
       {!loading && data && data.items.length === 0 && (
         <Card className="flex flex-col items-start gap-3 py-10">
-          <h2 className="text-lg font-semibold text-ink">No requirements in this view</h2>
-          <p className="text-sm text-secondary">Adjust filters or choose All to review your requirements.</p>
-          <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />Create requirement</ActionLink>
+          <h2 className="text-lg font-semibold text-ink">{ui("No requirements in this view")}</h2>
+          <p className="text-sm text-secondary">{ui("Adjust filters or choose All to review your requirements.")}</p>
+          <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />{ui("Create requirement")}</ActionLink>
         </Card>
       )}
 
@@ -146,7 +147,7 @@ export function MyRequirementsPage() {
                       onClick={() => setPendingAction({ type: 'publish', requirement: req })}
                       disabled={busyId === req.id}
                     >
-                      Publish
+                      {ui("Publish")}
                     </Button>
                   )}
                   {req.status !== 'CLOSED' && (
@@ -155,7 +156,7 @@ export function MyRequirementsPage() {
                       onClick={() => setPendingAction({ type: 'close', requirement: req })}
                       disabled={busyId === req.id}
                     >
-                      Close
+                      {ui("Close")}
                     </Button>
                   )}
                 </div>
@@ -174,13 +175,13 @@ export function MyRequirementsPage() {
 
       <ConfirmDialog
         open={Boolean(pendingAction)}
-        title={pendingAction?.type === 'publish' ? 'Publish requirement' : 'Close requirement'}
+        title={pendingAction?.type === 'publish' ? ui('Publish requirement') : ui('Close requirement')}
         description={
           pendingAction?.type === 'publish'
-            ? `Publish your requirement for "${pendingAction.requirement.material}"?`
-            : `Close "${pendingAction?.requirement.material}"? Closed requirements cannot be reopened.`
+            ? ui("Publish your requirement for \"") + pendingAction.requirement.material + "\"?"
+            : ui("Close \"") + pendingAction?.requirement.material + ui("\"? Closed requirements cannot be reopened.")
         }
-        confirmLabel={pendingAction?.type === 'publish' ? 'Publish' : 'Close requirement'}
+        confirmLabel={pendingAction?.type === 'publish' ? ui('Publish') : ui('Close requirement')}
         isLoading={Boolean(pendingAction && busyId === pendingAction.requirement.id)}
         onConfirm={() => void executePendingAction()}
         onCancel={() => setPendingAction(null)}

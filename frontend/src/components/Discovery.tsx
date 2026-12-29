@@ -1,3 +1,6 @@
+import { translate as ui } from '../i18n/locale';
+import { aiLanguage, useLanguage } from '../i18n/locale';
+import { categoryName } from '../utils/categories';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
@@ -58,7 +61,8 @@ export function SearchAssistant({visible,criteria,labels,sorts,edit,apply,identi
   criteria:URLSearchParams; labels:Record<string,string>; sorts:Record<string,string>;
   edit:(filters:URLSearchParams)=>void; apply:(filters:URLSearchParams)=>void; identity:string;
 }) {
-  const {language} = useReading();
+  useLanguage();
+  const language = aiLanguage();
   const [query,setQuery] = useState('');
   const task = useAssistant<SearchProposal>(identity+language+visible);
   const proposal = task.result;
@@ -74,44 +78,44 @@ export function SearchAssistant({visible,criteria,labels,sorts,edit,apply,identi
     if (h?.type==='MARKET_DAY') task.reset();
   }),[]);
   if (!visible) return null;
-  return <section aria-label="AI search" className="min-w-0 space-y-3 rounded-xl border border-border-subtle bg-white p-4">
-      <label className="grid gap-1 text-sm">Describe the material you need
+  return <section aria-label={ui("AI search")} className="min-w-0 space-y-3 rounded-xl border border-border-subtle bg-white p-4">
+      <label className="grid gap-1 text-sm">{ui("Describe the material you need")}
         <textarea className={fieldInputClass+' min-h-20 resize-y'} ref={input} maxLength={600} value={query}
           onChange={e=>{task.reset();setQuery(e.target.value);}}
-          placeholder="At least 500 kg of grade A copper in Pune, up to ₹450/kg" />
+          placeholder={ui("At least 500 kg of grade A copper in Pune, up to ₹450/kg")} />
       </label>
-      <p className="text-xs text-secondary">Sarvam suggests filters from your request. Review them before applying.</p>
+      <p className="text-xs text-secondary">{ui("Sarvam suggests filters from your request. Review them before applying.")}</p>
       <div className="flex flex-wrap gap-2">
         <Button isLoading={task.busy} disabled={!query.trim()} icon={<Sparkles size={16} />}
           onClick={()=>task.submit(signal=>interpretSearch(query.trim(),language||'en-IN',criteria,signal))}>
-          {task.busy?'Interpreting…':task.error?'Retry interpretation':'Interpret search'}
+          {task.busy?ui('Interpreting…'):task.error?ui('Retry interpretation'):ui('Interpret search')}
         </Button>
-        {task.busy ? <Button variant="secondary" onClick={task.reset}>Cancel</Button>
-          : query && <Button variant="ghost" onClick={()=>{task.reset();setQuery('');input.current?.focus();}}>Reset AI search</Button>}
-        {!proposal && <Button variant="secondary" onClick={()=>edit(criteria)}>Filters</Button>}
+        {task.busy ? <Button variant="secondary" onClick={task.reset}>{ui("Cancel")}</Button>
+          : query && <Button variant="ghost" onClick={()=>{task.reset();setQuery('');input.current?.focus();}}>{ui("Reset AI search")}</Button>}
+
       </div>
       <div role="status" className="space-y-2 text-sm">
-        {task.busy && <p>{cancelHint}</p>}
-        {task.error && <p role="alert" className="text-error">{task.error} Manual filters are still available.</p>}
+        {task.busy && <p>{ui(cancelHint)}</p>}
+        {task.error && <p role="alert" className="text-error">{ui(task.error)} {ui("Manual filters are still available.")}</p>}
         {proposal && <>
-          <p className="font-medium">{changes.length?'Suggested filters':'No filters suggested. Try a more specific request or edit filters.'}</p>
-          {changes.length>0 && <div className="flex flex-wrap gap-2" aria-label="Suggested filters">
+          <p className="font-medium">{changes.length?ui('Suggested filters'):ui('No filters suggested. Try a more specific request or edit filters.')}</p>
+          {changes.length>0 && <div className="flex flex-wrap gap-2" aria-label={ui("Suggested filters")}>
             {changes.map(([key,value])=><span key={key} className={chip}>
-              {labels[key]} · {criteria.has(key) && criteria.get(key)!==value && <>{criteria.get(key)} → </>}
-              {key==='sort'?sorts[value]??value:value}
+              {ui(labels[key])} · {criteria.has(key) && criteria.get(key)!==value && <>{criteria.get(key)} → </>}
+              {key==='sort'?ui(sorts[value]??value):key==='category'?ui(categoryName(value)):key==='unit'?ui(value):value}
             </span>)}
           </div>}
           {!!retained.length && <div className="space-y-1">
-            <p className="font-medium">Keeping your existing filters</p>
+            <p className="font-medium">{ui("Keeping your existing filters")}</p>
             <div className="flex flex-wrap gap-2">{retained.map(([key,value])=>
-              <span key={key} className={chip}>{labels[key]} · {key==='sort'?sorts[value]??value:value}</span>)}</div>
+              <span key={key} className={chip}>{ui(labels[key])} · {key==='sort'?ui(sorts[value]??value):key==='category'?ui(categoryName(value)):key==='unit'?ui(value):value}</span>)}</div>
           </div>}
           {[...proposal.unsupported,...proposal.clarifications].map(note=><p key={note}>{note}</p>)}
-          {unsupportedDates && <p>Calendar filters are unavailable. Edit filters to review the remaining suggestions.</p>}
+          {unsupportedDates && <p>{ui("Calendar filters are unavailable. Edit filters to review the remaining suggestions.")}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={()=>edit(next)}>Edit filters</Button>
+            <Button variant="secondary" onClick={()=>edit(next)}>{ui("Edit filters")}</Button>
             <Button disabled={unsupportedDates || !changes.length || !!proposal.clarifications.length}
-              onClick={()=>{apply(next);task.reset();}}>Apply suggested filters</Button>
+              onClick={()=>{apply(next);task.reset();}}>{ui("Apply suggested filters")}</Button>
           </div>
         </>}
       </div>
@@ -119,29 +123,31 @@ export function SearchAssistant({visible,criteria,labels,sorts,edit,apply,identi
 }
 
 export function DashboardInsightsPanel({perspective,version}:{perspective:Perspective;version?:string}) {
-  const {insights,language} = useReading();
+  const {insights} = useReading();
+  useLanguage();
+  const language = aiLanguage();
   const task = useAssistant<DashboardInsights>(perspective+language+Boolean(insights));
   const data = task.result;
   const stale = data && data.version!==version;
   if (!insights) return null;
-  return <section aria-label="AI dashboard insights" className="space-y-3 rounded-2xl border border-border-subtle bg-white p-4">
+  return <section aria-label={ui("AI dashboard insights")} className="space-y-3 rounded-2xl border border-border-subtle bg-white p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold text-ink">{perspective==='supplier'?'Supplier':'Buyer'} insights</h2>
+      <h2 className="font-semibold text-ink">{perspective==='supplier'?ui('Supplier'):ui('Buyer')} {ui("insights")}</h2>
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" icon={<Sparkles size={16}/>} isLoading={task.busy}
           onClick={()=>task.submit(signal=>generateInsights(perspective,language||'en-IN',signal))}>
-          {task.busy?'Generating…':task.error?'Retry insights':data?'Regenerate insights':'Generate AI Insights'}
+          {task.busy?ui('Generating…'):task.error?ui('Retry insights'):data?ui('Regenerate insights'):ui('Generate AI Insights')}
         </Button>
-        {task.busy && <Button variant="ghost" onClick={task.reset}>Cancel</Button>}
+        {task.busy && <Button variant="ghost" onClick={task.reset}>{ui("Cancel")}</Button>}
       </div>
     </div>
     <div role="status" className="space-y-2 text-sm text-secondary">
-      {task.busy && <p>{cancelHint}</p>}
-      {task.error && <p role="alert" className="text-error">{task.error} Your dashboard figures are still available below.</p>}
+      {task.busy && <p>{ui(cancelHint)}</p>}
+      {task.error && <p role="alert" className="text-error">{ui(task.error)} {ui("Your dashboard figures are still available below.")}</p>}
       {data && <>
-        <p>As of <time dateTime={data.asOf}>{formatDateTime(data.asOf)}</time></p>
-        {stale ? <p className="font-medium text-ink">Outdated insights. Regenerate to see current figures.</p>
-          : !data.items.length ? <p>No activity to summarize in this view yet.</p>
+        <p>{ui("As of")} <time dateTime={data.asOf}>{formatDateTime(data.asOf)}</time></p>
+        {stale ? <p className="font-medium text-ink">{ui("Outdated insights. Regenerate to see current figures.")}</p>
+          : !data.items.length ? <p>{ui("No activity to summarize in this view yet.")}</p>
           : <ul className="grid gap-3 sm:grid-cols-2">
             {data.items.map(item=><li key={item.id} className="min-w-0 break-words rounded-xl bg-mint p-3 text-ink">
               <p>{item.text}</p>

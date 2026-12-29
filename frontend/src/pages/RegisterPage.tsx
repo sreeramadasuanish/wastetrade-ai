@@ -1,3 +1,5 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { useToast } from '../context/ToastContext';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button, Card, FormField, InlineAlert, fieldInputClass } from '../components';
@@ -31,6 +33,8 @@ const initialForm: FormState = {
 };
 
 export function RegisterPage() {
+  useLanguage();
+  const notify = useToast();
   const navigate = useNavigate();
   const [form, setForm] = useState<FormState>(initialForm);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -86,9 +90,10 @@ export function RegisterPage() {
         latitude: form.latitude.trim() || null,
         longitude: form.longitude.trim() || null,
       });
+      notify('registered');
       navigate('/login', {
         replace: true,
-        state: { registered: true, email: form.email.trim() },
+        state: { email: form.email.trim() },
       });
     } catch (err) {
       setFieldErrors(extractFieldErrors(err));
@@ -102,25 +107,25 @@ export function RegisterPage() {
     <Card className="p-6 sm:p-8">
       <div className="mb-6">
         <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-ink">
-          Register your business
+          {ui("Register your business")}
         </h1>
         <p className="mt-1.5 text-sm text-secondary">
-          Create your account and company profile to start trading industrial materials.
+          {ui("Create your account and company profile to start trading industrial materials.")}
         </p>
       </div>
 
       {formError && (
         <div className="mb-4">
-          <InlineAlert tone="error" title="Could not complete registration">
-            {formError}
+          <InlineAlert tone="error" title={ui("Could not complete registration")}>
+            {ui(formError)}
           </InlineAlert>
         </div>
       )}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-6">
         <fieldset className="space-y-4">
-          <legend className="text-sm font-semibold text-ink">Your account</legend>
-          <FormField id="reg-name" label="Full name" required error={fieldErrors.name}>
+          <legend className="text-sm font-semibold text-ink">{ui("Your account")}</legend>
+          <FormField id="reg-name" label={ui("Full name")} required error={fieldErrors.name}>
             <input
               id="reg-name"
               type="text"
@@ -133,7 +138,7 @@ export function RegisterPage() {
           </FormField>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <FormField id="reg-email" label="Work email" required error={fieldErrors.email}>
+            <FormField id="reg-email" label={ui("Work email")} required error={fieldErrors.email}>
               <input
                 id="reg-email"
                 type="email"
@@ -141,15 +146,15 @@ export function RegisterPage() {
                 value={form.email}
                 onChange={(e) => updateField('email', e.target.value)}
                 aria-invalid={Boolean(fieldErrors.email)}
-                placeholder="name@company.com"
+                placeholder={ui("name@company.com")}
                 className={fieldInputClass}
               />
             </FormField>
             <FormField
               id="reg-password"
-              label="Password"
+              label={ui("Password")}
               required
-              hint="Minimum 8 characters"
+              hint={ui("Minimum 8 characters")}
               error={fieldErrors.password}
             >
               <input
@@ -166,10 +171,10 @@ export function RegisterPage() {
         </fieldset>
 
         <fieldset className="space-y-4 border-t border-border-subtle pt-5">
-          <legend className="text-sm font-semibold text-ink">Business details</legend>
+          <legend className="text-sm font-semibold text-ink">{ui("Business details")}</legend>
           <FormField
             id="reg-business-name"
-            label="Business name"
+            label={ui("Business name")}
             required
             error={fieldErrors.businessName}
           >
@@ -184,7 +189,7 @@ export function RegisterPage() {
             />
           </FormField>
 
-          <FormField id="reg-address" label="Address" required error={fieldErrors.address}>
+          <FormField id="reg-address" label={ui("Address")} required error={fieldErrors.address}>
             <input
               id="reg-address"
               type="text"
@@ -197,7 +202,7 @@ export function RegisterPage() {
           </FormField>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <FormField id="reg-city" label="City" required error={fieldErrors.city}>
+            <FormField id="reg-city" label={ui("City")} required error={fieldErrors.city}>
               <input
                 id="reg-city"
                 type="text"
@@ -207,7 +212,7 @@ export function RegisterPage() {
                 className={fieldInputClass}
               />
             </FormField>
-            <FormField id="reg-state" label="State" required error={fieldErrors.state}>
+            <FormField id="reg-state" label={ui("State")} required error={fieldErrors.state}>
               <input
                 id="reg-state"
                 type="text"
@@ -219,7 +224,7 @@ export function RegisterPage() {
             </FormField>
             <FormField
               id="reg-postal"
-              label="Postal code"
+              label={ui("Postal code")}
               required
               error={fieldErrors.postalCode}
             >
@@ -237,8 +242,8 @@ export function RegisterPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <FormField
               id="reg-latitude"
-              label="Latitude"
-              hint="Optional, e.g. 18.520430"
+              label={ui("Latitude")}
+              hint={ui("Optional, e.g. 18.520430")}
               error={fieldErrors.latitude}
             >
               <input
@@ -253,8 +258,8 @@ export function RegisterPage() {
             </FormField>
             <FormField
               id="reg-longitude"
-              label="Longitude"
-              hint="Optional, e.g. 73.856743"
+              label={ui("Longitude")}
+              hint={ui("Optional, e.g. 73.856743")}
               error={fieldErrors.longitude}
             >
               <input
@@ -271,13 +276,13 @@ export function RegisterPage() {
         </fieldset>
 
         <Button type="submit" isLoading={submitting} className="w-full">
-          Create account
+          {ui("Create account")}
         </Button>
 
         <p className="text-center text-sm text-secondary">
-          Already have an account?{' '}
+          {ui("Already have an account?")}{' '}
           <Link to="/login" className="font-medium text-forest hover:underline">
-            Sign in
+            {ui("Sign in")}
           </Link>
         </p>
       </form>

@@ -32,6 +32,8 @@ export async function verify(fixture){
     for(const [key,value] of Object.entries({name:'Staff',email,password,'business-name':'Workshop',address:'21 Road',city:'Pune',state:'MH',postal:'411001'}))
       await p.fill('#reg-'+key,value);
     await btn(p,'Create account').click();await p.waitForURL('**/login*');
+    const notices=p.getByRole('region',{name:'Notifications'});
+    await notices.getByText('Account created. Sign in to continue.').waitFor();
     await p.fill('#login-email',email);await p.fill('#login-password',password);
     await btn(p,'Sign in').click();await p.waitForURL(ui+'/');
     await p.setViewportSize({width:1280,height:720});
@@ -40,13 +42,38 @@ export async function verify(fixture){
     await btn(p,'Sign out').first().click();
     await p.getByRole('dialog').waitFor();await p.keyboard.press('Escape');
     assert.equal(await p.inputValue('#profile-name'),'Updated Staff');
-    await btn(p,'Save account').click();await p.getByText('Your profile has been updated.').waitFor();
+    await p.route('**/api/v1/users/me',r=>r.request().method()==='PUT'
+      ?r.fulfill({status:503,json:{message:'Temporary save failure'}}):r.continue());
+    await btn(p,'Save account').click();
+    await p.locator('main [role=alert]').first().waitFor();
+    assert.equal(await notices.locator('button').count(),0);
+    assert.equal(await p.inputValue('#profile-name'),'Updated Staff');
+    await p.unroute('**/api/v1/users/me');
+    await btn(p,'Save account').click();await notices.getByText('Your profile has been updated.').waitFor();
     await p.fill('#biz-name','Updated Workshop');await btn(p,'Save business').click();
-    await p.getByText('Business details have been updated.').waitFor();
+    await notices.getByText('Business details have been updated.').waitFor();
+    assert.equal(await notices.locator('button').count(),2);
     assert.equal(sql("select u.name,b.name from users u join businesses b on b.id=u.business_id where email='staff@example.org'"),'Updated Staff|Updated Workshop');
     await btn(p,'Sign out').first().click();await p.waitForURL('**/login*');
     assert.equal(await p.evaluate(()=>localStorage.getItem('wastetrade_access_token')),null);
     await p.goto(ui+'/offers');await p.waitForURL('**/login*');
+  });
+  await check('adminFeedback',async()=>{
+    const item=await publish('supplier','listings',listing('Admin sample'));
+    const p=await page('admin','/admin');
+    const notices=p.getByRole('region',{name:'Notifications'});
+    const row=p.locator('tr').filter({hasText:'member@example.org'});
+    for(const [action,message] of [['Disable','Account disabled.'],['Activate','Account activated.']]){
+      await btn(row,action).click();
+      await btn(p.getByRole('dialog'),action+' account').click();
+      await notices.getByText(message,{exact:true}).waitFor();
+    }
+    await p.getByRole('tab',{name:/listings/i}).click();
+    await btn(p.locator('tr').filter({hasText:'Admin sample'}),'Remove').click();
+    await p.fill('#removal-reason','Synthetic review fixture');
+    await btn(p,'Remove listing').click();
+    await notices.getByText('Listing removed from marketplace discovery.').waitFor();
+    assert.equal(sql("select status from listings where id='"+item.id+"'"),'REMOVED');
   });
   await check('sync',async()=>{
     const stock=await publish('supplier','listings',listing('Nickel'));
@@ -105,7 +132,7 @@ export async function verify(fixture){
       await p.fill('#'+prefix+'-description','Reviewed '+kind);
       await btn(p,'Save changes').click();await p.getByText(/^(Listing|Requirement) updated\.$/).waitFor();
       await btn(p,'Publish '+kind).click();await btn(p,'Publish').click();
-      await p.getByText(/published and now active/).waitFor();
+      await p.getByRole('region',{name:'Notifications'}).getByText(/^(Listing|Requirement) published\.$/).waitFor();
       const saved=await call(actor,url);
       assert.equal(saved.status,'ACTIVE');assert.equal(saved.description,'Reviewed '+kind);
       ids.push(draft.id);await p.close();
@@ -133,6 +160,6 @@ export async function verify(fixture){
   });
   const reuse=selected.filter(k=>['access','paging'].includes(k));
   if(reuse.length)try{await usability({...fixture,mode:reuse.join(',')});}catch(e){errors.push(e.message);}
-  if(selected.some(k=>!['account','sync','publication','access','paging'].includes(k)))await modules(fixture);
+  if(selected.some(k=>!['account','adminFeedback','sync','publication','access','paging'].includes(k)))await modules(fixture);
   assert.deepEqual(errors,[]);
 }

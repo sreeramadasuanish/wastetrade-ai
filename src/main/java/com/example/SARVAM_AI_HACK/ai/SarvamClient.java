@@ -50,7 +50,7 @@ public class SarvamClient {
     public record TranslateResult(String translatedText, String sourceLanguageCode) {
     }
 
-    public SttResult transcribe(byte[] audioBytes, String filename, String languageCode) {
+    private MultiValueMap<String,Object> audioBody(byte[] audioBytes, String filename) {
         ensureConfigured();
 
         String safeName = (filename == null || filename.isBlank()) ? "recording.webm" : filename;
@@ -71,6 +71,31 @@ public class SarvamClient {
         var headers = new org.springframework.http.HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(mime));
         body.add("file", new org.springframework.http.HttpEntity<>(fileResource,headers));
+        return body;
+    }
+
+    JsonNode dictate(AiService.Clip clip, String spelling, String heardAs) {
+        var body = audioBody(clip.bytes(),clip.filename());
+        if (!spelling.isEmpty()) {
+            var entry = new java.util.HashMap<String,Object>();
+            entry.put("word",spelling);
+            if (!heardAs.isEmpty()) entry.put("sounds_like",List.of(heardAs));
+            body.add("vocabulary",objectMapper.writeValueAsString(List.of(entry)));
+        }
+        body.add("language_code",switch(clip.language()) {
+            case "unknown" -> "auto";
+            case "od-IN" -> "or-IN";
+            default -> clip.language();
+        });
+        body.add("style", """
+                {"preset":"clean","rules":"Keep the spoken language. Preserve exact material names, quantities, prices, currencies, units, locations and dates. Never infer missing facts."}
+                """);
+        return bounded(restClient.post().uri("/v2/dictate").contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(body),"dictation",65536);
+    }
+
+    public SttResult transcribe(byte[] audioBytes, String filename, String languageCode) {
+        var body = audioBody(audioBytes,filename);
         body.add("model", properties.sttModel());
         body.add("mode", "transcribe");
         if (languageCode != null && !languageCode.isBlank()) {
@@ -332,6 +357,9 @@ public class SarvamClient {
                         "AI assistance is temporarily rate-limited. Please wait a moment or continue manually."
                 );
             }
+            if ((code==400 || code==422 || code==413) && "dictation".equals(operation))
+                throw new DomainException(HttpStatus.BAD_REQUEST,"AI_AUDIO_INVALID",
+                        "Check the spelling hint and use a playable recording up to 30 seconds, or switch to ordinary transcription.");
             if (code==400 && "transcription".equals(operation))
                 throw new DomainException(HttpStatus.BAD_REQUEST,"AI_AUDIO_INVALID",
                         "Could not read the audio. Choose a playable clip up to 30 seconds or record again.");

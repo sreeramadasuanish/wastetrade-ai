@@ -23,6 +23,8 @@ public class EditorSettings {
     @Value("${ai.documents.max-pages:10}") int pages;
     @Value("${ai.documents.max-rows:20}") int rows;
     @Value("${ai.documents.ttl:PT1H}") Duration ttl;
+    @Value("${ai.dictate.enabled:false}") private boolean dictate;
+    public boolean dictation() { return dictate && properties.isConfigured(); }
     public boolean checks() { return check && properties.isConfigured() && "sarvam-prism".equals(prism); }
     public boolean documents() {
         return upload && properties.isConfigured() && bytes>0 && bytes<=5242880 && pages>0 && pages<=10

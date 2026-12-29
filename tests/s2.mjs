@@ -103,8 +103,8 @@ export async function verify({browser,ui,call,listing,tokens,publish,sql}) {
       await button(p,'Apply suggestions').click();
       await p.waitForFunction(selector=>document.querySelector(selector)?.value==='Copper',field('material'));
       assert.equal(await final.inputValue(),'');
-      await button(p,'Check consistency').click();
-      await p.getByText(/Material and category/).waitFor();
+      assert.equal(await button(p,'Check consistency').count(),0);
+      assert.equal(await p.getByText(/Material and category/).count(),0);
       assert.equal(await p.getByText(/Material and notes/).count(),0);
       await button(p,'Use text as notes').click();
       assert.equal(await final.inputValue(),'Copper in Pune');

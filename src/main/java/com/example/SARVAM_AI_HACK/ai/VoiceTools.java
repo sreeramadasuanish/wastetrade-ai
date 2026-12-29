@@ -11,6 +11,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.*;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -34,6 +35,9 @@ public class VoiceTools {
             DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).build();
     enum Tool { MARKET, STOCK, REQUIREMENTS, MATCHES, OFFERS, DEALS, BUYER, SUPPLIER, LISTING_DRAFT, REQUIREMENT_DRAFT, OPEN, HELP, CLARIFY }
     record Intent(Tool tool,String argument) {}
+    private static final Map<String,Object> INTENT_SCHEMA=SarvamClient.objectSchema(Map.of(
+            "tool",Map.of("type","string","enum",Arrays.stream(Tool.values()).map(Enum::name).toList()),
+            "argument",Map.of("type","string")));
     record Card(String text,String path) {}
     record Answer(String message,List<Card> cards,DraftResponse draft) {}
     record Result(Intent intent,Answer answer,byte[] audio) {}
@@ -67,9 +71,27 @@ public class VoiceTools {
             throw new IllegalStateException();
     }
 
+    // Complete, unfiltered requests for the current account need no model decision.
+    // Accept standalone inventory queries when speech recognition drops the opening
+    // words. Filtered requests, other businesses and navigation still need classification.
+    private static final Pattern CURRENT_INVENTORY=Pattern.compile("(?:my )?current (?:stock|inventory)[.?!]*");
+    private static final Pattern OWN_RECORDS=Pattern.compile(
+            "(?:please )?(?:show(?: me)?|list|check|tell me|what is|what['’]s|what are) "+
+            "my (?:current )?(stock|inventory|listings|requirements|offers|deals|matches)(?: please)?[.?!]*");
+
     private Intent classify(String text, Intent previous) {
+        String normalized=text.strip().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ");
+        if(CURRENT_INVENTORY.matcher(normalized).matches())return new Intent(Tool.STOCK,"");
+        var request=OWN_RECORDS.matcher(normalized);
+        if(request.matches()){
+            var tool=switch(request.group(1)){
+                case "stock","inventory","listings" -> Tool.STOCK;
+                default -> Tool.valueOf(request.group(1).toUpperCase(Locale.ROOT));
+            };
+            return new Intent(tool,"");
+        }
         var input=Map.of("question",text,"previous",previous==null?"":previous);
-        var node=JSON.readTree(client.completeChat(INSTRUCTIONS,JSON.writeValueAsString(input),100,Map.of()));
+        var node=JSON.readTree(client.completeChat(INSTRUCTIONS,JSON.writeValueAsString(input),100,INTENT_SCHEMA));
         if(!node.isObject() || node.size()!=2 || !node.path("argument").isString() || !node.path("tool").isString())
             throw EditorSettings.invalid();
         Tool tool=Tool.valueOf(node.path("tool").asString());

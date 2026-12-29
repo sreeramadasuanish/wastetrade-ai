@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead, trade } from '../services/live';
@@ -27,6 +28,7 @@ const statusTone: Record<DealStatus, BadgeTone> = {
 };
 
 export function DealsPage() {
+  useLanguage();
   const {params, page, setPage, filters, apply} = useTradeQuery();
   const rawStatus = params.get('status') ?? 'CONFIRMED';
   const status = rawStatus === 'CONFIRMED' || rawStatus === 'COMPLETED' || rawStatus === 'CANCELLED' ? rawStatus : undefined;
@@ -64,18 +66,18 @@ export function DealsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Deals"
-        description="Track confirmed, completed, and cancelled agreements."
+        title={ui("Deals")}
+        description={ui("Track confirmed, completed, and cancelled agreements.")}
       />
 
-      <div className="flex flex-wrap gap-2" aria-label="Filter deals">
+      <div className="flex flex-wrap gap-2" aria-label={ui("Filter deals")}>
         {([
           [undefined, 'All history'], ['CONFIRMED', 'Confirmed'], ['COMPLETED', 'Completed'], ['CANCELLED', 'Cancelled'],
         ] as const).map(([value, label]) => (
           <Button key={label} variant={status === value ? 'primary' : 'secondary'}
             aria-pressed={status === value} onClick={() => {
               apply({status:value || 'ALL'});
-            }}>{label}</Button>
+            }}>{ui(label)}</Button>
         ))}
       </div>
 
@@ -84,31 +86,31 @@ export function DealsPage() {
       {error && (
         <InlineAlert
           tone="error"
-          title="Could not load deals"
+          title={ui("Could not load deals")}
           action={
             <Button variant="secondary" onClick={() => void refreshView()}>
-              Retry
+              {ui("Retry")}
             </Button>
           }
         >
-          {error}
+          {ui(error)}
         </InlineAlert>
       )}
 
       {loading && (
         <div role="status" className="flex items-center gap-2 py-12 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading deals…</span>
+          <span>{ui("Loading deals…")}</span>
         </div>
       )}
 
       {!loading && !error && data && data.items.length === 0 && (
         <Card className="flex flex-col items-start gap-3 py-10">
-          <h2 className="text-lg font-semibold text-ink">No deals in this view</h2>
+          <h2 className="text-lg font-semibold text-ink">{ui("No deals in this view")}</h2>
           <p className="text-sm text-secondary">
-            Try another status or clear your filters.
+            {ui("Try another status or clear your filters.")}
           </p>
-          <ActionLink to="/offers" variant="secondary">View offers</ActionLink>
+          <ActionLink to="/offers" variant="secondary">{ui("View offers")}</ActionLink>
         </Card>
       )}
 
@@ -130,29 +132,28 @@ export function DealsPage() {
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-semibold text-ink">{deal.listingMaterial}</h2>
-                    <StatusBadge label={deal.status} tone={statusTone[deal.status]} />
+                    <StatusBadge label={ui(deal.status)} tone={statusTone[deal.status]} />
                     <StatusBadge label={roleLabel} tone="mint" />
                   </div>
                   <p className="text-sm text-secondary">
-                    With <strong className="font-medium text-ink">{counterpartyName}</strong> ·
-                    Confirmed {formatDateTime(deal.createdAt)}
-                    {deal.status !== 'CONFIRMED' && <span className="block">{deal.status==='CANCELLED'?'Cancelled':'Completed'} {formatDateTime(deal.updatedAt)}</span>}
+                    {ui("With")} <strong className="font-medium text-ink">{counterpartyName}</strong> {ui("· Confirmed")} {formatDateTime(deal.createdAt)}
+                    {deal.status !== 'CONFIRMED' && <span className="block">{deal.status==='CANCELLED'?ui('Cancelled'):ui('Completed')} {formatDateTime(deal.updatedAt)}</span>}
                   </p>
                   <p className="text-sm text-ink">
                     <span className="font-medium">
                       {formatQuantity(deal.quantity, deal.listingUnit)}
                     </span>{' '}
-                    at{' '}
+                    {ui("at")}{' '}
                     <span className="font-semibold text-forest">
-                      {formatInr(deal.pricePerUnit)} / {deal.listingUnit}
+                      {formatInr(deal.pricePerUnit)} / {ui(deal.listingUnit)}
                     </span>{' '}
                     <span className="text-secondary">
-                      (Total {formatInr(deal.totalValue)})
+                      {ui("(Total")} {formatInr(deal.totalValue)})
                     </span>
                   </p>
                 </div>
 
-                <ActionLink state={{returnSearch:params.toString()}} to={`/deals/${deal.id}`} className="shrink-0" variant={deal.status === 'CONFIRMED' ? 'primary' : 'secondary'}>View deal</ActionLink>
+                <ActionLink state={{returnSearch:params.toString()}} to={`/deals/${deal.id}`} className="shrink-0" variant={deal.status === 'CONFIRMED' ? 'primary' : 'secondary'}>{ui("View deal")}</ActionLink>
               </Card>
             );
           })}

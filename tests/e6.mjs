@@ -90,7 +90,6 @@ export async function verify({browser,ui,api,call,listing,tokens,sql,publish,inv
     await cross(1);
     await activeCount(initial+1);
     await Promise.all([visible(title(market,name)),visible(title(member,name)),visible(title(buyer,'1 distinct eligible listings')),
-      visible(notices(owner).getByText(/Listing started/)),visible(notices(buyer).getByText(/New eligible supply/)),
       hidden(editor.getByText(/Saved status.*starts/))]);
     assert.equal(await editor.inputValue('#lst-description'),'unsaved draft');
     assert.ok(await editor.evaluate(()=>document.activeElement?.id==='lst-description'));
@@ -98,14 +97,14 @@ export async function verify({browser,ui,api,call,listing,tokens,sql,publish,inv
     assert.ok(Math.abs(afterScroll-scroll)<4, "scroll moved "+scroll+" to "+afterScroll);
     await visible(btn(thread,'Accept & reserve'));
     assert.equal(await notices(buyer).getByText(/Requirement deadline/).count(),0);
-    console.log('PASS',polling?'poll':'SSE','automatic start, empty to populated, matches, notices, editor, scroll and dialog');
+    console.log('PASS',polling?'poll':'SSE','automatic start, empty to populated, matches, editor, scroll and dialog');
     let delayed=0;
     if(polling) await buyer.route('**/api/v1/requirements?**',async route=>{
       const response=await route.fetch();
       const headers=response.headers();
       const clock=headers['x-market-clock']?.split('|');
-      if(clock?.[1]===date+'03' && route.request().url().includes('withCalendar=true')){
-        // Simulate the attached read arriving behind a newer, parallel clock-only read.
+      if(clock?.[1]===date+'03'){
+        // Simulate a list read arriving behind a newer, parallel clock-only read.
         clock[0]=String(Number(clock[0])-1);
         headers['x-market-clock']=clock.join('|');
         await wait(250);
@@ -121,17 +120,14 @@ export async function verify({browser,ui,api,call,listing,tokens,sql,publish,inv
       continue;
     }
     await cross(2);
-    await visible(notices(buyer).getByText(/Requirement deadline/));
     if(polling) {
+      for(let i=0;!delayed && i<60;i++)await wait(100);
       await buyer.unroute('**/api/v1/requirements?**');
       assert.ok(delayed>0);
     }
-    await visible(notices(member).getByText(/Listing deadline/));
-    await btn(member,'Dismiss').click();
     await focus(member);
     await wait(650);
-    assert.equal(await notices(member).getByText(/Listing deadline/).count(),0);
-    for(const p of [market,admin])assert.equal(await notices(p).locator('a').count(),0);
+    for(const p of pages)assert.equal(await notices(p).count(),0);
     for(const actor of ['admin','other']){
       const info=await call(actor,'live/calendar');
       assert.deepEqual(info.owned,[]);
@@ -139,11 +135,13 @@ export async function verify({browser,ui,api,call,listing,tokens,sql,publish,inv
     }
     assert.equal(reads.get(member).images,originalImages);
     const buyerActivity=await call('buyer','live/calendar');
+    assert.equal(buyerActivity.warningThrough,date+'06');
+    assert.equal(buyerActivity.owned.find(row=>row.id===req.id).end,buyerActivity.warningThrough);
     assert.deepEqual(buyerActivity.matches,[stock.id]);
     ownedIds.push(req.id);
     assert.deepEqual(buyerActivity.owned.map(row=>row.id).sort(),[...ownedIds].sort());
     assert.equal(snapshot(),before);
-    console.log('PASS three-day warning, deduplication, unchanged images and scope');
+    console.log('PASS three-day horizon, clean header, unchanged images and scope');
     await wait(650);
     const idle=pages.map(p=>reads.get(p).reads);
     const start=Date.now();
@@ -161,7 +159,6 @@ export async function verify({browser,ui,api,call,listing,tokens,sql,publish,inv
     await wait(1700);
     move(7);
     await Promise.all([hidden(title(member,name)),visible(title(buyer,'0 distinct eligible listings')),
-      visible(notices(owner).getByText(/Listing expired/)),visible(notices(buyer).getByText(/Requirement expired/)),
       visible(editor.getByText(/Saved status.*expired/))]);
     await activeCount(initial);
     assert.equal(reads.get(market).reads,stamp);
@@ -183,7 +180,7 @@ export async function verify({browser,ui,api,call,listing,tokens,sql,publish,inv
     assert.ok(elapsed<(polling?10000:5000));
     const cancel=Date.now();
     await call('other','deals/'+deal.id+'/cancel',{});
-    await visible(notices(member).getByText(/Stock available again/));
+    await hidden(member.getByText('Fully reserved',{exact:true}));
     const recovery=Date.now()-cancel;
     assert.ok(recovery<(polling?10000:5000));
     await inventory(stable.id,100,0);
@@ -191,7 +188,10 @@ export async function verify({browser,ui,api,call,listing,tokens,sql,publish,inv
     assert.equal(await editor.inputValue('#lst-description'),'unsaved draft');
     assert.equal(reads.get(member).images,originalImages);
     assert.ok(member.url().includes('sort=oldest'));
-    for(const p of pages)assert.equal(reads.get(p).docs,1);
+    for(const p of pages){
+      assert.equal(reads.get(p).docs,1);
+      assert.deepEqual(await p.evaluate(()=>window.notified),[]);
+    }
     assert.deepEqual(errors,[]);
     console.log('PASS rollback, cross-user reserve/release ms',elapsed,recovery,'no reloads');
     await Promise.all(pages.splice(0).map(p=>p.close()));

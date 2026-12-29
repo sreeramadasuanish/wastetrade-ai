@@ -1,10 +1,13 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { categories, categoryName } from '../utils/categories';
+import { useConsistency, ConsistencyHint } from '../components/ConsistencyCheck';
+import { useToast } from '../context/ToastContext';
 import type { TextPreview } from '../components/TextAssist';
 import { ActionLink } from '../components/Button';
 import { useEditorRecovery } from '../components/EditorRecovery';
 import { useDecision } from '../context/DecisionDialog';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
-import { ConsistencyCheck } from '../components/ConsistencyCheck';
 import { DocumentImport } from '../components/DocumentImport';
 import { NotesField } from '../components/NotesField';
 import { useCurrentView, useDraftGuard } from '../services/viewLifecycle';
@@ -90,6 +93,8 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 export function ListingFormPage() {
+  useLanguage();
+  const notify = useToast();
   const { id } = useParams<{ id: string }>();
   const isEditing = Boolean(id);
   const navigate = useNavigate();
@@ -102,7 +107,7 @@ export function ListingFormPage() {
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [stockReminder, setStockReminder] = useState<string | null>(null);
 
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -159,9 +164,14 @@ export function ListingFormPage() {
     setSavedListing(conflict);
     setConflict(null);
     setFormError(null);
-    setSuccessMessage('Using the latest stock. Review your changes and adjust the quantity if needed before saving.');
+    setStockReminder('Using the latest stock. Review your changes and adjust the quantity if needed before saving.');
   };
 
+  const review = useConsistency('LISTING', id, savedListing?.revision);
+  function editMaterial(next: {material:string} | {category:MaterialCategory}) {
+    review.inspect({material:form.material, category:form.category, ...next}, 'form', 750);
+    setForm(prev => ({...prev, ...next}));
+  }
   const currentView = useCurrentView(id);
   const isDirty = savedListing
     ? form.category !== savedListing.category ||
@@ -199,7 +209,7 @@ export function ListingFormPage() {
     setUnavailable(false);
     setFieldErrors({});
     setFormError(null);
-    setSuccessMessage(null);
+    setStockReminder(null);
   }, [id]);
   const changed = isDirty || (!savedListing && JSON.stringify(form) !== JSON.stringify(initialForm));
   const dirty = Boolean(notes.trim()) || changed || pendingPreview;
@@ -255,7 +265,7 @@ export function ListingFormPage() {
     const leaving = !event;
     if (leaving && (blocked || !recovery.ready || importBusy || audioBusy)) throw new Error('Review current changes before saving.');
     if (busy || locked) return;
-    setSuccessMessage(null);
+    setStockReminder(null);
     setFormError(null);
     if (pendingPreview || audioBusy) {
       setFormError('Finish the AI request or review the text preview before saving.'); return;
@@ -290,21 +300,21 @@ export function ListingFormPage() {
       if (isEditing && id) {
         if (!savedListing) return;
         const updated = await recovery.commit(leaving, options => updateListing(id, { ...payload, revision: savedListing.revision }, options));
+        notify('listingUpdated', updated.id);
         if (leaving) return;
         if (!currentView()) return;
         setSavedListing(updated);
         setConflict(prev=>prev?.revision===updated.revision ? null : prev);
         setForm(toForm(updated));
-        setSuccessMessage('Listing updated.');
       } else {
         const created = await recovery.commit(leaving, options => createListingDraft(payload, options));
+        notify('listingCreated', created.id);
         if (leaving) return;
         if (!currentView()) return;
         setSavedListing(created);
         setForm(toForm(created));
         const destination = `/listings/${created.id}/edit`;
         markSaved(destination);
-        setSuccessMessage('Draft saved. You can now add a photo and publish.');
         navigate(destination, { replace: true });
       }
     } catch (err) {
@@ -345,7 +355,7 @@ export function ListingFormPage() {
     try {
       await uploadListingImage(savedListing.id, file, setUploadProgress);
       if (!currentView()) return;
-      setSuccessMessage('Listing photo uploaded.');
+      notify('photoUploaded', savedListing.id);
       try {
         const latest = await fetchListing(savedListing.id);
         if (currentView()) {
@@ -378,7 +388,7 @@ export function ListingFormPage() {
       setSavedListing(updated);
       setNotes('');
       setPublishDialogOpen(false);
-      setSuccessMessage('Listing published and now active.');
+      notify('listingPublished', updated.id);
     } catch (err) {
       setFormError(extractErrorMessage(err));
       setPublishDialogOpen(false);
@@ -390,10 +400,10 @@ export function ListingFormPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={isEditing ? 'Edit listing' : 'Create listing'}
-        description="Provide material details, quantity, INR price, location, and an optional photo."
+        title={isEditing ? ui('Edit listing') : ui('Create listing')}
+        description={ui("Provide material details, quantity, INR price, location, and an optional photo.")}
         action={
-          <ActionLink to="/listings" variant="secondary"><ArrowLeft className="h-4 w-4" />Back to listings</ActionLink>
+          <ActionLink to="/listings" variant="secondary"><ArrowLeft className="h-4 w-4" />{ui("Back to listings")}</ActionLink>
         }
       />
 
@@ -405,29 +415,29 @@ export function ListingFormPage() {
       {loading && (
         <div role="status" className="flex items-center gap-2 py-8 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading listing…</span>
+          <span>{ui("Loading listing…")}</span>
         </div>
       )}
 
       {!loading && (
         <>
-          {successMessage && <InlineAlert tone="success">{successMessage}</InlineAlert>}
-          {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
+          {stockReminder && <InlineAlert tone="info">{ui(stockReminder)}</InlineAlert>}
+          {formError && <InlineAlert tone="error">{ui(formError)}</InlineAlert>}
           {conflict && (
             <div id="listing-conflict" tabIndex={-1}>
-              <InlineAlert title="Listing changed since you opened it" tone="warning">
+              <InlineAlert title={ui("Listing changed since you opened it")} tone="warning">
               <p>
-                Current stock is {formatQuantity(conflict.remainingQuantity, conflict.unit)} remaining,
-                {' '}{formatQuantity(conflict.reservedQuantity, conflict.unit)} reserved and
-                {' '}{formatQuantity(conflict.availableQuantity, conflict.unit)} unreserved.
+                {ui("Current stock is")} {formatQuantity(conflict.remainingQuantity, conflict.unit)} {ui("remaining,")}
+                {' '}{formatQuantity(conflict.reservedQuantity, conflict.unit)} {ui("reserved and")}
+                {' '}{formatQuantity(conflict.availableQuantity, conflict.unit)} {ui("unreserved.")}
               </p>
               <DateRange start={conflict.availableFrom} end={conflict.availableUntil} />
               {conflict.status === 'CLOSED' || conflict.status === 'REMOVED' ? (
-                <p>This listing is {conflict.status.toLowerCase()} and can no longer be edited.</p>
+                <p>{ui("This listing is")} {conflict.status.toLowerCase()} {ui("and can no longer be edited.")}</p>
               ) : (
                 <>
-                  <p>Your draft is still below. Use the current quantity and keep your other edits for review.</p>
-                  <Button variant="secondary" onClick={reconcile}>Use current stock and review</Button>
+                  <p>{ui("Your draft is still below. Use the current quantity and keep your other edits for review.")}</p>
+                  <Button variant="secondary" onClick={reconcile}>{ui("Use current stock and review")}</Button>
                 </>
               )}
               </InlineAlert>
@@ -435,8 +445,8 @@ export function ListingFormPage() {
           )}
 
           {(!savedListing || savedListing.status === 'DRAFT') && (
-            <AiAssistPanel
-              targetType="LISTING"
+            <AiAssistPanel review={review}
+              targetType="LISTING" recordId={id} revision={savedListing?.revision}
               notes={notes} setNotes={setNotes} onBusy={setDraftBusy} preview={draftPreview} setPreview={setDraftPreview}
               onUseNotes={text=>setForm(prev=>({...prev,description:text}))}
               fields={form}
@@ -459,10 +469,10 @@ export function ListingFormPage() {
 
           <Card>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold text-ink">Material details</h2>
+              <h2 className="text-lg font-semibold text-ink">{ui("Material details")}</h2>
               {savedListing && (
                 <StatusBadge
-                  label={savedListing.status === 'ACTIVE' ? 'Published' : savedListing.status}
+                  label={savedListing.status === 'ACTIVE' ? ui('Published') : ui(savedListing.status)}
                   tone={savedListing.status === 'ACTIVE' ? 'success' : 'neutral'}
                 />
               )}
@@ -470,46 +480,43 @@ export function ListingFormPage() {
 
             {savedListing && !conflict && (
               <p className="mb-4 text-sm text-secondary">
-                Remaining stock includes {formatQuantity(savedListing.reservedQuantity, savedListing.unit)} reserved.
-                {' '}Enter the remaining total when restocking.
+                {ui("Remaining stock includes")} {formatQuantity(savedListing.reservedQuantity, savedListing.unit)} {ui("reserved.")}
+                {' '}{ui("Enter the remaining total when restocking.")}
               </p>
             )}
             <form onSubmit={handleSave} noValidate className="space-y-4">
               <fieldset disabled={saving || publishing} className="min-w-0 space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <FormField id="lst-category" label="Category" required error={fieldErrors.category}>
+                <FormField id="lst-category" label={ui("Category")} required error={fieldErrors.category}>
                   <select
                     id="lst-category"
                     value={form.category}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        category: e.target.value as MaterialCategory,
-                      }))
-                    }
+                    onChange={e=>editMaterial({category:e.target.value as MaterialCategory})}
                     className={fieldInputClass}
                   >
-                    <option value="METAL">Metal</option>
-                    <option value="PLASTIC">Plastic</option>
-                    <option value="TEXTILE">Textile</option>
-                    <option value="PAPER">Paper</option>
+                    {categories.map(code=><option key={code} value={code}>{ui(categoryName(code))}</option>)}
                   </select>
+                  <p className="text-xs text-secondary">{ui("Trade only permitted, non-hazardous materials. Regulated waste is not supported.")}</p>
+                  {form.category==='OTHER' && <p className="text-xs text-forest">{ui("Specify the exact material name and add details in Notes.")}</p>}
+                  {!locked && <ConsistencyHint review={review} source="form" field="category" material={form.material}
+                    change={category=>setForm(prev=>({...prev,category}))}/>}
+
                 </FormField>
 
-                <FormField id="lst-material" label="Material name" required error={fieldErrors.material}>
+                <FormField id="lst-material" label={ui("Material name")} required error={fieldErrors.material}>
                   <input
                     id="lst-material"
                     type="text"
                     value={form.material}
-                    onChange={(e) => setForm((prev) => ({ ...prev, material: e.target.value }))}
-                    placeholder="e.g. Aluminium Scrap"
+                    onChange={e=>editMaterial({material:e.target.value})}
+                    placeholder={ui("e.g. Aluminium Scrap")}
                     className={fieldInputClass}
                   />
                 </FormField>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-                <FormField id="lst-qty" label="Quantity" required error={fieldErrors.quantity}>
+                <FormField id="lst-qty" label={ui("Quantity")} required error={fieldErrors.quantity}>
                   <input
                     id="lst-qty"
                     type="text"
@@ -521,7 +528,7 @@ export function ListingFormPage() {
                   />
                 </FormField>
 
-                <FormField id="lst-unit" label="Unit" required error={fieldErrors.unit}>
+                <FormField id="lst-unit" label={ui("Unit")} required error={fieldErrors.unit}>
                   <select
                     id="lst-unit"
                     value={form.unit}
@@ -530,15 +537,15 @@ export function ListingFormPage() {
                     }
                     className={fieldInputClass}
                   >
-                    <option value="KG">KG</option>
-                    <option value="TONNE">TONNE</option>
-                    <option value="PIECE">PIECE</option>
+                    <option value="KG">{ui("KG")}</option>
+                    <option value="TONNE">{ui("TONNE")}</option>
+                    <option value="PIECE">{ui("PIECE")}</option>
                   </select>
                 </FormField>
 
                 <FormField
                   id="lst-price"
-                  label="Price per unit (INR)"
+                  label={ui("Price per unit (INR)")}
                   required
                   error={fieldErrors.pricePerUnit}
                 >
@@ -555,7 +562,7 @@ export function ListingFormPage() {
                   />
                 </FormField>
 
-                <FormField id="lst-quality" label="Quality grade" required error={fieldErrors.quality}>
+                <FormField id="lst-quality" label={ui("Quality grade")} required error={fieldErrors.quality}>
                   <select
                     id="lst-quality"
                     value={form.quality}
@@ -564,33 +571,33 @@ export function ListingFormPage() {
                     }
                     className={fieldInputClass}
                   >
-                    <option value="A">Grade A (Highest)</option>
-                    <option value="B">Grade B (Standard)</option>
-                    <option value="C">Grade C (Basic)</option>
+                    <option value="A">{ui("Grade A (Highest)")}</option>
+                    <option value="B">{ui("Grade B (Standard)")}</option>
+                    <option value="C">{ui("Grade C (Basic)")}</option>
                   </select>
                 </FormField>
               </div>
 
-              {savedListing && <p className="min-h-10 text-sm text-secondary sm:min-h-5">Saved status · {savedListing.eligibility.reason ?? "Active"}</p>}
+              {savedListing && <p className="min-h-10 text-sm text-secondary sm:min-h-5">{ui("Saved status ·")} {savedListing.eligibility.reason ?? ui("Active")}</p>}
               <DateFields start={form.start} end={form.end} required={(!savedListing || Boolean(savedListing.availableFrom))}
                 error={fieldErrors.window} change={(start, end) => {
                   setForm(prev => ({ ...prev, start, end }));
                   setFieldErrors(prev => ({ ...prev, window: '' }));
                 }} />
 
-              <FormField id="lst-location" label="Location" required error={fieldErrors.location}>
+              <FormField id="lst-location" label={ui("Location")} required error={fieldErrors.location}>
                 <input
                   id="lst-location"
                   type="text"
                   value={form.location}
                   onChange={(e) => setForm((prev) => ({ ...prev, location: e.target.value }))}
-                  placeholder="Pune, Maharashtra"
+                  placeholder={ui("Pune, Maharashtra")}
                   className={fieldInputClass}
                 />
               </FormField>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <FormField id="lst-lat" label="Latitude" hint="Optional" error={fieldErrors.latitude}>
+                <FormField id="lst-lat" label={ui("Latitude")} hint={ui("Optional")} error={fieldErrors.latitude}>
                   <input
                     id="lst-lat"
                     type="text"
@@ -600,7 +607,7 @@ export function ListingFormPage() {
                     className={fieldInputClass}
                   />
                 </FormField>
-                <FormField id="lst-lon" label="Longitude" hint="Optional" error={fieldErrors.longitude}>
+                <FormField id="lst-lon" label={ui("Longitude")} hint={ui("Optional")} error={fieldErrors.longitude}>
                   <input
                     id="lst-lon"
                     type="text"
@@ -616,31 +623,28 @@ export function ListingFormPage() {
                 disabled={busy || locked} id="lst-description" listing={true} value={form.description}
                 error={fieldErrors.description} change={description=>setForm(prev=>({...prev,description}))}/>
 
-              {pendingPreview && <p role="status" className="text-sm text-secondary">Apply or dismiss the preview in {draftPreview?'Create with AI':'Notes'} before saving. It is included in private recovery.</p>}
-
-              <ConsistencyCheck target="LISTING" id={id} fields={form} revision={savedListing?.revision}
-                disabled={locked || busy} />
+              {pendingPreview && <p role="status" className="text-sm text-secondary">{ui("Apply or dismiss the preview in")} {draftPreview?ui('Create with AI'):ui('Notes')} {ui("before saving. It is included in private recovery.")}</p>}
 
               <div className="flex flex-col items-end gap-2 pt-2">
                 {savedListing?.status === 'DRAFT' && (isDirty || Number(savedListing.remainingQuantity) === 0) && (
                   <p className="text-xs text-amber-800">
-                    {Number(form.quantity) === 0 ? 'Add stock before publishing.' : 'Save your changes before publishing this listing.'}
+                    {Number(form.quantity) === 0 ? ui('Add stock before publishing.') : ui('Save your changes before publishing this listing.')}
                   </p>
                 )}
                 <div className="flex flex-wrap justify-end gap-2">
                   {savedListing && (
-                    <ActionLink to={`/listings/${savedListing.id}`} variant="secondary">Preview</ActionLink>
+                    <ActionLink to={`/listings/${savedListing.id}`} variant="secondary">{ui("Preview")}</ActionLink>
                   )}
                   <Button type="submit" disabled={busy || locked || pendingPreview || audioBusy} isLoading={saving}>
-                    {isEditing ? 'Save changes' : 'Save draft'}
+                    {isEditing ? ui('Save changes') : ui('Save draft')}
                   </Button>
                   {savedListing?.status === 'DRAFT' && (
                     <Button
                       variant="secondary"
-                      disabled={pendingPreview || audioBusy || isDirty || busy || locked || Number(savedListing.remainingQuantity) === 0}
+                      disabled={id !== savedListing.id || !recovery.ready || pendingPreview || audioBusy || isDirty || busy || locked || Number(savedListing.remainingQuantity) === 0}
                       onClick={() => setPublishDialogOpen(true)}
                     >
-                      Publish listing
+                      {ui("Publish listing")}
                     </Button>
                   )}
                 </div>
@@ -651,15 +655,15 @@ export function ListingFormPage() {
 
           <Card className="space-y-4">
             <div>
-              <h2 className="text-lg font-semibold text-ink">Material photo</h2>
+              <h2 className="text-lg font-semibold text-ink">{ui("Material photo")}</h2>
               <p className="mt-1 text-sm text-secondary">
                 {savedListing
-                  ? 'Upload one JPEG, PNG, or WebP image (max 5 MB).'
-                  : 'Save the draft first to upload a photo.'}
+                  ? ui('Upload one JPEG, PNG, or WebP image (max 5 MB).')
+                  : ui('Save the draft first to upload a photo.')}
               </p>
             </div>
 
-            {imageError && <InlineAlert tone="error">{imageError}</InlineAlert>}
+            {imageError && <InlineAlert tone="error">{ui(imageError)}</InlineAlert>}
 
             {savedListing && (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-center">
@@ -674,7 +678,7 @@ export function ListingFormPage() {
                 <div className="space-y-3">
                   <label className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-border-subtle bg-white px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-canvas">
                     <Upload className="h-4 w-4" aria-hidden="true" />
-                    <span>{uploading ? `Uploading ${uploadProgress}%…` : 'Choose image'}</span>
+                    <span>{uploading ? `Uploading ${uploadProgress}%…` : ui('Choose image')}</span>
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
@@ -701,10 +705,10 @@ export function ListingFormPage() {
       </fieldset>
       <ConfirmDialog
         open={publishDialogOpen}
-        title="Confirm publication"
-        description={'Once published, buyers will be able to view this listing with the current details.' +
-          (notes.trim() ? ' Your separate AI drafting text will be discarded.' : '')}
-        confirmLabel="Publish"
+        title={ui("Confirm publication")}
+        description={ui('Once published, buyers will be able to view this listing with the current details.') +
+          (notes.trim() ? ui(' Your separate AI drafting text will be discarded.') : '')}
+        confirmLabel={ui("Publish")}
         isLoading={publishing}
         onConfirm={() => void handlePublish()}
         onCancel={() => setPublishDialogOpen(false)}

@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { switchTab } from '../components/keyboard';
 import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
@@ -36,6 +37,7 @@ const tabs: { value: OfferDirection; label: string }[] = [
 ];
 
 export function OffersPage() {
+  useLanguage();
   const {params, page, setPage, filters, apply} = useTradeQuery();
   const direction = tabs.find(tab => tab.value === params.get('direction'))?.value ?? 'all';
   const rawRole = params.get('role');
@@ -92,20 +94,20 @@ export function OffersPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Offers"
-        description="Review sent and received proposals and continue active negotiations."
+        title={ui("Offers")}
+        description={ui("Review sent and received proposals and continue active negotiations.")}
       />
 
       <div
         className="flex flex-wrap gap-2 items-center"
       >
-        <Button variant={active ? 'primary' : 'secondary'} aria-pressed={active} onClick={() => apply({view: 'active',status:''})}>Active negotiations</Button>
-        <Button variant={!active ? 'primary' : 'secondary'} aria-pressed={!active} onClick={() => apply({view: 'history'})}>All history</Button>
+        <Button variant={active ? 'primary' : 'secondary'} aria-pressed={active} onClick={() => apply({view: 'active',status:''})}>{ui("Active negotiations")}</Button>
+        <Button variant={!active ? 'primary' : 'secondary'} aria-pressed={!active} onClick={() => apply({view: 'history'})}>{ui("All history")}</Button>
 
       </div>
       <div
         role="tablist" onKeyDown={switchTab}
-        aria-label="Filter offers"
+        aria-label={ui("Filter offers")}
         className="flex flex-wrap gap-2"
       >
         {tabs.map((tab) => {
@@ -123,7 +125,7 @@ export function OffersPage() {
                   : 'border-border-subtle bg-white text-secondary hover:bg-canvas hover:text-ink'
               }`}
             >
-              {active && tab.value!=='all' ? (tab.value==='received'?'Needs my response':'Waiting for reply') : tab.label}
+              {active && tab.value!=='all' ? (tab.value==='received'?ui('Needs my response'):ui('Waiting for reply')) : ui(tab.label)}
             </button>
           );
         })}
@@ -134,31 +136,31 @@ export function OffersPage() {
       {error && (
         <InlineAlert
           tone="error"
-          title="Could not load offers"
+          title={ui("Could not load offers")}
           action={
             <Button variant="secondary" onClick={() => void refreshView()}>
-              Retry
+              {ui("Retry")}
             </Button>
           }
         >
-          {error}
+          {ui(error)}
         </InlineAlert>
       )}
 
       {loading && (
         <div role="status" className="flex items-center gap-2 py-12 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading offers…</span>
+          <span>{ui("Loading offers…")}</span>
         </div>
       )}
 
       {!loading && !error && data && data.items.length === 0 && (
         <Card className="flex flex-col items-start gap-3 py-10">
-          <h2 className="text-lg font-semibold text-ink">{active ? 'No active negotiations' : 'No offers found'}</h2>
+          <h2 className="text-lg font-semibold text-ink">{active ? ui('No active negotiations') : ui('No offers found')}</h2>
           <p className="text-sm text-secondary">
-            {active ? 'See All history for past or unavailable offers.' : 'Try another direction or browse the marketplace.'}
+            {active ? ui('See All history for past or unavailable offers.') : ui('Try another direction or browse the marketplace.')}
           </p>
-          <ActionLink to="/marketplace" variant="secondary">Browse marketplace</ActionLink>
+          <ActionLink to="/marketplace" variant="secondary">{ui("Browse marketplace")}</ActionLink>
         </Card>
       )}
 
@@ -176,34 +178,34 @@ export function OffersPage() {
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-semibold text-ink">{offer.listingMaterial}</h2>
-                    <StatusBadge label={offer.status} tone={statusTone[offer.status]} />
-                    <StatusBadge label={isSentByMe ? 'Sent' : 'Received'} tone="mint" />
+                    <StatusBadge label={ui(offer.status)} tone={statusTone[offer.status]} />
+                    <StatusBadge label={isSentByMe ? ui('Sent') : ui('Received')} tone="mint" />
                   </div>
                   <p className="text-sm text-secondary">
-                    With <strong className="font-medium text-ink">{counterpartyName}</strong> ·{' '}
-                    Revision created {formatDateTime(offer.createdAt)}
+                    {ui("With")} <strong className="font-medium text-ink">{counterpartyName}</strong> ·{' '}
+                    {ui("Revision created")} {formatDateTime(offer.createdAt)}
                   </p>
                   <p className="text-sm text-ink">
                     <span className="font-medium">
                       {formatQuantity(offer.quantity, offer.listingUnit)}
                     </span>{' '}
-                    at{' '}
+                    {ui("at")}{' '}
                     <span className="font-semibold text-forest">
-                      {formatInr(offer.pricePerUnit)} / {offer.listingUnit}
+                      {formatInr(offer.pricePerUnit)} / {ui(offer.listingUnit)}
                     </span>{' '}
                     <span className="text-secondary">
-                      (Total {formatInr(offer.totalValue)})
+                      {ui("(Total")} {formatInr(offer.totalValue)})
                     </span>
                   </p>
-                  {offer.actionable && <p className="text-sm font-medium text-forest">{isSentByMe?'Waiting for reply':'Needs my response'}</p>}
-                  {offer.reason && <p className="text-sm text-secondary">{offer.reason}</p>}
+                  {offer.actionable && <p className="text-sm font-medium text-forest">{isSentByMe?ui('Waiting for reply'):ui('Needs my response')}</p>}
+                  {offer.reason && <p className="text-sm text-secondary">{ui(offer.reason)}</p>}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap gap-2">
                   {offer.dealId && (
-                    <ActionLink to={`/deals/${offer.dealId}`} variant="secondary">View deal</ActionLink>
+                    <ActionLink to={`/deals/${offer.dealId}`} variant="secondary">{ui("View deal")}</ActionLink>
                   )}
-                  <ActionLink state={{returnSearch:params.toString()}} to={`/offers/${offer.id}`} variant="primary">{offer.canAccept || offer.canCounter ? 'Respond' : 'View history'}</ActionLink>
+                  <ActionLink state={{returnSearch:params.toString()}} to={`/offers/${offer.id}`} variant="primary">{offer.canAccept || offer.canCounter ? ui('Respond') : ui('View history')}</ActionLink>
                 </div>
               </Card>
             );

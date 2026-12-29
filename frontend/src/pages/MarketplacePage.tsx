@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead, market } from '../services/live';
 import { useCallback, useState } from 'react';
@@ -19,6 +20,7 @@ import type { PageResponse } from '../types/api';
 import type { ListingSummary, MarketplaceQuery } from '../types/marketplace';
 
 export function MarketplacePage() {
+  useLanguage();
   const { query: appliedQuery, setPage, setParams } = useInventoryQuery();
   const [data, setData] = useState<PageResponse<ListingSummary> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -59,8 +61,8 @@ export function MarketplacePage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Marketplace"
-        description="Discover recyclable industrial materials from suppliers."
+        title={ui("Marketplace")}
+        description={ui("Discover recyclable industrial materials from suppliers.")}
       />
 
       <FilterBar kind="market" />
@@ -68,14 +70,14 @@ export function MarketplacePage() {
       {error && (
         <InlineAlert
           tone="error"
-          title="Unable to load listings"
+          title={ui("Unable to load listings")}
           action={
             <Button variant="secondary" onClick={() => void refreshView()}>
-              Retry
+              {ui("Retry")}
             </Button>
           }
         >
-          {error}
+          {ui(error)}
         </InlineAlert>
       )}
 
@@ -83,19 +85,19 @@ export function MarketplacePage() {
       {loading && (
         <div role="status" className="flex items-center gap-2 py-12 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading marketplace listings…</span>
+          <span>{ui("Loading marketplace listings…")}</span>
         </div>
       )}
 
       {/* Empty state */}
       {!loading && !error && data && data.items.length === 0 && (
         <Card className="flex flex-col items-start gap-3 py-10">
-          <h2 className="text-lg font-semibold text-ink">No matching listings found</h2>
+          <h2 className="text-lg font-semibold text-ink">{ui("No matching listings found")}</h2>
           <p className="text-sm text-secondary">
-            Try adjusting your search or clearing filters to see all available materials.
+            {ui("Try adjusting your search or clearing filters to see all available materials.")}
           </p>
           <Button variant="secondary" onClick={()=>setParams({})}>
-            Reset filters
+            {ui("Reset filters")}
           </Button>
         </Card>
       )}
@@ -104,11 +106,11 @@ export function MarketplacePage() {
       {!loading && data && data.items.length > 0 && (
         <div className="space-y-6">
           <p className="text-sm text-secondary" aria-live="polite">
-            Showing <strong className="font-medium text-ink">{data.items.length}</strong> of{' '}
-            <strong className="font-medium text-ink">{data.totalElements}</strong> available listings
+            {ui("Showing")} <strong className="font-medium text-ink">{data.items.length}</strong> {ui("of")}{' '}
+            <strong className="font-medium text-ink">{data.totalElements}</strong> {ui("available listings")}
           </p>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="discovery-grid">
             {data.items.map((listing) => (
               <MaterialCard
                 key={listing.id}

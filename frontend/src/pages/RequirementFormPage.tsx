@@ -1,10 +1,13 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { categories, categoryName } from '../utils/categories';
+import { useConsistency, ConsistencyHint } from '../components/ConsistencyCheck';
+import { useToast } from '../context/ToastContext';
 import type { TextPreview } from '../components/TextAssist';
 import { ActionLink } from '../components/Button';
 import { useEditorRecovery } from '../components/EditorRecovery';
 import { useDecision } from '../context/DecisionDialog';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
-import { ConsistencyCheck } from '../components/ConsistencyCheck';
 import { DocumentImport } from '../components/DocumentImport';
 import { NotesField } from '../components/NotesField';
 import { useCurrentView, useDraftGuard } from '../services/viewLifecycle';
@@ -87,6 +90,8 @@ function toForm(data: RequirementResponse): RequirementFormState {
 }
 
 export function RequirementFormPage() {
+  useLanguage();
+  const notify = useToast();
   const { id } = useParams<{ id: string }>();
   const isEditing = Boolean(id);
   const navigate = useNavigate();
@@ -98,7 +103,6 @@ export function RequirementFormPage() {
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
@@ -140,6 +144,11 @@ export function RequirementFormPage() {
     }
   }, Boolean(id));
 
+  const review = useConsistency('REQUIREMENT', id, saved?.updatedAt);
+  function editMaterial(next: {material:string} | {category:MaterialCategory}) {
+    review.inspect({material:form.material, category:form.category, ...next}, 'form', 750);
+    setForm(prev => ({...prev, ...next}));
+  }
   const currentView = useCurrentView(id);
   const isDirty = saved
     ? form.category !== saved.category ||
@@ -177,7 +186,6 @@ export function RequirementFormPage() {
     setUnavailable(false);
     setFieldErrors({});
     setFormError(null);
-    setSuccessMessage(null);
   }, [id]);
   const changed = isDirty || (!saved && JSON.stringify(form) !== JSON.stringify(initialForm));
   const dirty = Boolean(notes.trim()) || changed || pendingPreview;
@@ -239,7 +247,6 @@ export function RequirementFormPage() {
     const leaving = !event;
     if (leaving && (blocked || !recovery.ready || importBusy || audioBusy)) throw new Error('Review current changes before saving.');
     if (unavailable || remote || saving || saved?.status === 'CLOSED' || (isEditing && saved?.id !== id)) return;
-    setSuccessMessage(null);
     setFormError(null);
     if (pendingPreview || audioBusy) {
       setFormError('Finish the AI request or review the text preview before saving.'); return;
@@ -275,21 +282,21 @@ export function RequirementFormPage() {
       };
       if (isEditing && id) {
         const updated = await recovery.commit(leaving, options => updateRequirement(id, payload, options));
+        notify('requirementUpdated', updated.id);
         if (leaving) return;
         if (!currentView()) return;
         setSaved(updated);
         setRemote(prev=>prev?.updatedAt===updated.updatedAt ? null : prev);
         setForm(toForm(updated));
-        setSuccessMessage('Requirement updated.');
       } else {
         const created = await recovery.commit(leaving, options => createRequirementDraft(payload, options));
+        notify('requirementCreated', created.id);
         if (leaving) return;
         if (!currentView()) return;
         setSaved(created);
         setForm(toForm(created));
         const destination = `/requirements/${created.id}/edit`;
         markSaved(destination);
-        setSuccessMessage('Draft saved. Review and publish when ready.');
         navigate(destination, { replace: true });
       }
     } catch (err) {
@@ -320,7 +327,7 @@ export function RequirementFormPage() {
       setSaved(updated);
       setNotes('');
       setPublishOpen(false);
-      setSuccessMessage('Requirement published and now active.');
+      notify('requirementPublished', updated.id);
     } catch (err) {
       setFormError(extractErrorMessage(err));
       setPublishOpen(false);
@@ -332,10 +339,10 @@ export function RequirementFormPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={isEditing ? 'Edit requirement' : 'Create requirement'}
-        description="Specify the material, quantity, minimum quality grade, and target INR price range."
+        title={isEditing ? ui('Edit requirement') : ui('Create requirement')}
+        description={ui("Specify the material, quantity, minimum quality grade, and target INR price range.")}
         action={
-          <ActionLink to="/requirements" variant="secondary"><ArrowLeft className="h-4 w-4" />Back to requirements</ActionLink>
+          <ActionLink to="/requirements" variant="secondary"><ArrowLeft className="h-4 w-4" />{ui("Back to requirements")}</ActionLink>
         }
       />
 
@@ -347,15 +354,14 @@ export function RequirementFormPage() {
       {loading && (
         <div role="status" className="flex items-center gap-2 py-8 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading requirement…</span>
+          <span>{ui("Loading requirement…")}</span>
         </div>
       )}
 
       {!loading && (
         <>
-          {successMessage && <InlineAlert tone="success">{successMessage}</InlineAlert>}
-          {remote && <InlineAlert tone="warning" title="Requirement changed">
-            Your entries are preserved. Current status {remote.status}, outstanding {remote.outstandingQuantity} {remote.unit}.
+          {remote && <InlineAlert tone="warning" title={ui("Requirement changed")}>
+            {ui("Your entries are preserved. Current status")} {ui(remote.status)}{ui(", outstanding")} {remote.outstandingQuantity} {ui(remote.unit)}.
             <DateRange demand start={remote.requiredFrom} end={remote.requiredBy} />
             <Button variant="secondary" onClick={() => {
               setForm(prev => ({ ...prev,
@@ -365,19 +371,19 @@ export function RequirementFormPage() {
               setSaved(remote);
               setRemote(null);
               setFormError(null);
-            }}>Review my entries against current demand</Button>
+            }}>{ui("Review my entries against current demand")}</Button>
           </InlineAlert>}
-          {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
+          {formError && <InlineAlert tone="error">{ui(formError)}</InlineAlert>}
 
           {saved?.status === 'CLOSED' && (
-            <InlineAlert>This requirement is closed. Return to My Requirements to see your history.</InlineAlert>
+            <InlineAlert>{ui("This requirement is closed. Return to My Requirements to see your history.")}</InlineAlert>
           )}
           {saved?.termsLocked && (
-            <InlineAlert>Linked offers lock material, category and unit. Quantity must cover confirmed and completed deals.</InlineAlert>
+            <InlineAlert>{ui("Linked offers lock material, category and unit. Quantity must cover confirmed and completed deals.")}</InlineAlert>
           )}
           {(!saved || saved.status === 'DRAFT') && (
-            <AiAssistPanel
-              targetType="REQUIREMENT"
+            <AiAssistPanel review={review}
+              targetType="REQUIREMENT" recordId={id} revision={saved?.updatedAt}
               notes={notes} setNotes={setNotes} onBusy={setDraftBusy} preview={draftPreview} setPreview={setDraftPreview}
               onUseNotes={text=>setForm(prev=>({...prev,description:text}))}
               fields={form}
@@ -401,10 +407,10 @@ export function RequirementFormPage() {
 
           <Card>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold text-ink">Requirement details</h2>
+              <h2 className="text-lg font-semibold text-ink">{ui("Requirement details")}</h2>
               {saved && (
                 <StatusBadge
-                  label={saved.status}
+                  label={ui(saved.status)}
                   tone={saved.status === 'ACTIVE' ? 'success' : 'neutral'}
                 />
               )}
@@ -413,29 +419,26 @@ export function RequirementFormPage() {
             <form onSubmit={handleSave} noValidate>
               <fieldset disabled={saving || publishing || unavailable || Boolean(remote) || saved?.status === 'CLOSED' || (isEditing && saved?.id !== id)} className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <FormField id="req-category" label="Category" required error={fieldErrors.category}>
+                <FormField id="req-category" label={ui("Category")} required error={fieldErrors.category}>
                   <select
                     id="req-category"
                     disabled={saved?.termsLocked}
                     value={form.category}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        category: e.target.value as MaterialCategory,
-                      }))
-                    }
+                    onChange={e=>editMaterial({category:e.target.value as MaterialCategory})}
                     className={fieldInputClass}
                   >
-                    <option value="METAL">Metal</option>
-                    <option value="PLASTIC">Plastic</option>
-                    <option value="TEXTILE">Textile</option>
-                    <option value="PAPER">Paper</option>
+                    {categories.map(code=><option key={code} value={code}>{ui(categoryName(code))}</option>)}
                   </select>
+                  <p className="text-xs text-secondary">{ui("Trade only permitted, non-hazardous materials. Regulated waste is not supported.")}</p>
+                  {form.category==='OTHER' && <p className="text-xs text-forest">{ui("Specify the exact material name and add details in Notes.")}</p>}
+                  {!saved?.termsLocked && !remote && !unavailable && <ConsistencyHint review={review} source="form" field="category" material={form.material}
+                    change={category=>setForm(prev=>({...prev,category}))}/>}
+
                 </FormField>
 
                 <FormField
                   id="req-material"
-                  label="Material name"
+                  label={ui("Material name")}
                   required
                   error={fieldErrors.material}
                 >
@@ -444,15 +447,15 @@ export function RequirementFormPage() {
                     disabled={saved?.termsLocked}
                     type="text"
                     value={form.material}
-                    onChange={(e) => setForm((prev) => ({ ...prev, material: e.target.value }))}
-                    placeholder="e.g. HDPE Regrind"
+                    onChange={e=>editMaterial({material:e.target.value})}
+                    placeholder={ui("e.g. HDPE Regrind")}
                     className={fieldInputClass}
                   />
                 </FormField>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <FormField id="req-qty" label="Quantity" required error={fieldErrors.quantity}>
+                <FormField id="req-qty" label={ui("Quantity")} required error={fieldErrors.quantity}>
                   <input
                     id="req-qty"
                     type="text"
@@ -464,7 +467,7 @@ export function RequirementFormPage() {
                   />
                 </FormField>
 
-                <FormField id="req-unit" label="Unit" required error={fieldErrors.unit}>
+                <FormField id="req-unit" label={ui("Unit")} required error={fieldErrors.unit}>
                   <select
                     id="req-unit"
                     disabled={saved?.termsLocked}
@@ -474,15 +477,15 @@ export function RequirementFormPage() {
                     }
                     className={fieldInputClass}
                   >
-                    <option value="KG">KG</option>
-                    <option value="TONNE">TONNE</option>
-                    <option value="PIECE">PIECE</option>
+                    <option value="KG">{ui("KG")}</option>
+                    <option value="TONNE">{ui("TONNE")}</option>
+                    <option value="PIECE">{ui("PIECE")}</option>
                   </select>
                 </FormField>
 
                 <FormField
                   id="req-quality"
-                  label="Minimum quality"
+                  label={ui("Minimum quality")}
                   required
                   error={fieldErrors.minimumQuality}
                 >
@@ -497,9 +500,9 @@ export function RequirementFormPage() {
                     }
                     className={fieldInputClass}
                   >
-                    <option value="A">Grade A only</option>
-                    <option value="B">Grade B or higher</option>
-                    <option value="C">Grade C or higher</option>
+                    <option value="A">{ui("Grade A only")}</option>
+                    <option value="B">{ui("Grade B or higher")}</option>
+                    <option value="C">{ui("Grade C or higher")}</option>
                   </select>
                 </FormField>
               </div>
@@ -507,7 +510,7 @@ export function RequirementFormPage() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <FormField
                   id="req-min-price"
-                  label="Minimum price per unit (INR)"
+                  label={ui("Minimum price per unit (INR)")}
                   required
                   error={fieldErrors.minPrice}
                 >
@@ -524,7 +527,7 @@ export function RequirementFormPage() {
 
                 <FormField
                   id="req-max-price"
-                  label="Maximum price per unit (INR)"
+                  label={ui("Maximum price per unit (INR)")}
                   required
                   error={fieldErrors.maxPrice}
                 >
@@ -540,26 +543,26 @@ export function RequirementFormPage() {
                 </FormField>
               </div>
 
-              {saved && <p className="min-h-10 text-sm text-secondary sm:min-h-5">Saved status · {saved.eligibility.reason ?? "Active"}</p>}
+              {saved && <p className="min-h-10 text-sm text-secondary sm:min-h-5">{ui("Saved status ·")} {saved.eligibility.reason ?? ui("Active")}</p>}
               <DateFields demand start={form.start} end={form.end} required={(!saved || Boolean(saved.requiredFrom))}
                 error={fieldErrors.window} change={(start, end) => {
                   setForm(prev => ({ ...prev, start, end }));
                   setFieldErrors(prev => ({ ...prev, window: '' }));
                 }} />
 
-              <FormField id="req-location" label="Location" required error={fieldErrors.location}>
+              <FormField id="req-location" label={ui("Location")} required error={fieldErrors.location}>
                 <input
                   id="req-location"
                   type="text"
                   value={form.location}
                   onChange={(e) => setForm((prev) => ({ ...prev, location: e.target.value }))}
-                  placeholder="Ahmedabad, Gujarat"
+                  placeholder={ui("Ahmedabad, Gujarat")}
                   className={fieldInputClass}
                 />
               </FormField>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <FormField id="req-lat" label="Latitude" hint="Optional" error={fieldErrors.latitude}>
+                <FormField id="req-lat" label={ui("Latitude")} hint={ui("Optional")} error={fieldErrors.latitude}>
                   <input
                     id="req-lat"
                     type="text"
@@ -571,8 +574,8 @@ export function RequirementFormPage() {
                 </FormField>
                 <FormField
                   id="req-lon"
-                  label="Longitude"
-                  hint="Optional"
+                  label={ui("Longitude")}
+                  hint={ui("Optional")}
                   error={fieldErrors.longitude}
                 >
                   <input
@@ -590,28 +593,25 @@ export function RequirementFormPage() {
                 disabled={blocked} id="req-description" listing={false} value={form.description}
                 error={fieldErrors.description} change={description=>setForm(prev=>({...prev,description}))}/>
 
-              {pendingPreview && <p role="status" className="text-sm text-secondary">Apply or dismiss the preview in {draftPreview?'Create with AI':'Notes'} before saving. It is included in private recovery.</p>}
-
-              <ConsistencyCheck target="REQUIREMENT" id={id} fields={form} revision={saved?.updatedAt}
-                disabled={unavailable || Boolean(remote) || saving || saved?.status === 'CLOSED'} />
+              {pendingPreview && <p role="status" className="text-sm text-secondary">{ui("Apply or dismiss the preview in")} {draftPreview?ui('Create with AI'):ui('Notes')} {ui("before saving. It is included in private recovery.")}</p>}
 
               <div className="flex flex-col items-end gap-2 pt-2">
                 {saved?.status === 'DRAFT' && isDirty && (
                   <p className="text-xs text-amber-800">
-                    Save your changes before publishing this requirement.
+                    {ui("Save your changes before publishing this requirement.")}
                   </p>
                 )}
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button type="submit" disabled={pendingPreview || audioBusy} isLoading={saving}>
-                    {isEditing ? 'Save changes' : 'Save draft'}
+                    {isEditing ? ui('Save changes') : ui('Save draft')}
                   </Button>
                   {saved?.status === 'DRAFT' && (
                     <Button
                       variant="secondary"
-                      disabled={pendingPreview || audioBusy || isDirty || saving}
+                      disabled={id !== saved.id || !recovery.ready || pendingPreview || audioBusy || isDirty || saving}
                       onClick={() => setPublishOpen(true)}
                     >
-                      Publish requirement
+                      {ui("Publish requirement")}
                     </Button>
                   )}
                 </div>
@@ -625,10 +625,10 @@ export function RequirementFormPage() {
       </fieldset>
       <ConfirmDialog
         open={publishOpen}
-        title="Confirm publication"
-        description={'Publish this requirement with the current details?' +
-          (notes.trim() ? ' Your separate AI drafting text will be discarded.' : '')}
-        confirmLabel="Publish"
+        title={ui("Confirm publication")}
+        description={ui('Publish this requirement with the current details?') +
+          (notes.trim() ? ui(' Your separate AI drafting text will be discarded.') : '')}
+        confirmLabel={ui("Publish")}
         isLoading={publishing}
         onConfirm={() => void handlePublish()}
         onCancel={() => setPublishOpen(false)}

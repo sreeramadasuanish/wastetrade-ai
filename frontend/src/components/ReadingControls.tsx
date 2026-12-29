@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import axios from 'axios';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -37,12 +38,13 @@ export function Description(props:DescriptionProps) {
 }
 
 function NotesTrigger(props:DescriptionProps) {
+  useLanguage();
   const [open,setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return <>
     <button type="button" ref={trigger} aria-haspopup="dialog" onClick={()=>setOpen(true)}
       className="inline-flex min-h-11 items-center gap-2 self-start rounded-lg text-sm font-medium text-forest underline underline-offset-4 hover:text-ink">
-      <FileText size={16} aria-hidden/>View notes
+      <FileText size={16} aria-hidden/>{ui("View notes")}
     </button>
     {open && <NotesDialog material={props.material} close={()=>setOpen(false)} opener={trigger.current}>
       <p className="mb-2 font-semibold text-forest [overflow-wrap:anywhere]">{props.business}</p>
@@ -55,6 +57,7 @@ function NotesDialog({material,close,opener,children}:{
   material?:string;
   close:()=>void; opener:HTMLButtonElement|null; children:React.ReactNode;
 }) {
+  useLanguage();
   const ref=useRef<HTMLDialogElement>(null);
   const title=useId();
   useLayoutEffect(()=>{
@@ -86,10 +89,10 @@ function NotesDialog({material,close,opener,children}:{
     className="m-auto w-[min(94vw,36rem)] overflow-hidden rounded-2xl bg-white text-ink shadow-xl backdrop:bg-ink/50">
     <div className="flex max-h-[88dvh] flex-col">
       <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
-        <h2 id={title} className="max-h-[25dvh] min-w-0 overflow-y-auto text-lg font-semibold [overflow-wrap:anywhere]">View Notes · {material}</h2>
-        <Button variant="ghost" onClick={close} aria-label="Close notes" icon={<X size={18}/>}>Close</Button>
+        <h2 id={title} className="max-h-[25dvh] min-w-0 overflow-y-auto text-lg font-semibold [overflow-wrap:anywhere]">{ui("View Notes ·")} {material}</h2>
+        <Button variant="ghost" onClick={close} aria-label={ui("Close notes")} icon={<X size={18}/>}>{ui("Close")}</Button>
       </div>
-      <div tabIndex={0} role="region" aria-label="Saved notes" className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
+      <div tabIndex={0} role="region" aria-label={ui("Saved notes")} className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
         {children}
       </div>
     </div>
@@ -97,6 +100,7 @@ function NotesDialog({material,close,opener,children}:{
 }
 
 function NotesContent({source,text}:DescriptionProps) {
+  useLanguage();
   const {descriptions,speech} = useReading();
   const [loaded,setLoaded] = useState<string>();
   const [failure,setFailure] = useState('');
@@ -117,11 +121,11 @@ function NotesContent({source,text}:DescriptionProps) {
     },0);
     return ()=>{ clearTimeout(timer); controller.abort(); };
   },[body,source.kind,source.id,source.version,retry]);
-  if (failure) return <div role="alert" className="text-sm">{failure}{' '}
-    <Button variant="secondary" onClick={()=>{setFailure('');setRetry(n=>n+1);}}>Retry</Button>
+  if (failure) return <div role="alert" className="text-sm">{ui(failure)}{' '}
+    <Button variant="secondary" onClick={()=>{setFailure('');setRetry(n=>n+1);}}>{ui("Retry")}</Button>
   </div>;
-  if (body===undefined && source.kind==='LISTING') return <p role="status">Loading notes…</p>;
-  if (!body?.trim()) return <p className="text-sm text-secondary">No notes provided.</p>;
+  if (body===undefined && source.kind==='LISTING') return <p role="status">{ui("Loading notes…")}</p>;
+  if (!body?.trim()) return <p className="text-sm text-secondary">{ui("No notes provided.")}</p>;
   if (!descriptions && !speech) return <p className={copyStyle}>{body}</p>;
   return <ReadingControls source={source} text={body}/>;
 }
@@ -142,6 +146,7 @@ export function NotePlayback({value,language,disabled}:{value:string;language:st
 }
 
 function Reader({source,text,editor}: {source?:Source; text?:string; editor?:{value:string;language:string;disabled?:boolean}}) {
+  useLanguage();
   const {descriptions,speech,language,choose} = useReading();
   const [from,setFrom] = useState(()=>editor?.language || (text ? originalLanguage(text) : 'en-IN'));
 
@@ -270,27 +275,27 @@ function Reader({source,text,editor}: {source?:Source; text?:string; editor?:{va
     <div className={editor?'':'mt-2 space-y-2 rounded-lg border border-border-subtle bg-white p-2'}>
       <div className="flex flex-wrap items-end gap-2">
         {text && !translated && (/\p{Script=Devanagari}/u.test(text) || error.includes('language')) &&
-          <LanguageSelect label="Check original language" value={from} change={v=>{reset();setFrom(v);}}/>}
-        {!editor && (!text || descriptions) && <LanguageSelect label={text?'Translate to':'Listen in'} value={to}
+          <LanguageSelect label={ui("Check original language")} value={from} change={v=>{reset();setFrom(v);}}/>}
+        {!editor && (!text || descriptions) && <LanguageSelect label={text?ui('Translate to'):ui('Listen in')} value={to}
           change={value=>{reset();setTo(value);if(text)choose(value);}}/>}
         {canTranslate && !translated && !working && <Button type="button" variant="secondary" onClick={translate}>
-          {retry==='translate'?'Retry translation':translation?'Show translation':'Translate'}
+          {retry==='translate'?ui('Retry translation'):translation?ui('Show translation'):ui('Translate')}
         </Button>}
-        {translated && <Button type="button" variant="secondary" onClick={translate}>Show original</Button>}
+        {translated && <Button type="button" variant="secondary" onClick={translate}>{ui("Show original")}</Button>}
         {canListen && !loading && <Button type="button" variant={editor?'secondary':'ghost'} disabled={!!editor && (editor.disabled || !editor.value.trim() || editor.value.length>4000)} onClick={listen}
           icon={<Volume2 size={16} aria-hidden />}>
-          {state==='playing'?'Pause audio':state==='paused'?'Resume':state==='ended'?'Replay':retry==='speech'?'Retry speech':'Listen'}
+          {state==='playing'?ui('Pause audio'):state==='paused'?ui('Resume'):state==='ended'?ui('Replay'):retry==='speech'?ui('Retry speech'):ui('Listen')}
         </Button>}
         {(loading || state!=='idle') && <Button type="button" variant="secondary"
-          onClick={()=>{stop();setError('');}}>{loading?'Cancel':'Stop'}</Button>}
+          onClick={()=>{stop();setError('');}}>{loading?ui('Cancel'):ui('Stop')}</Button>}
       </div>
-      {text && descriptions && from===to && <p>Choose another language to translate these notes.</p>}
+      {text && descriptions && from===to && <p>{ui("Choose another language to translate these notes.")}</p>}
       <span className={loading?'text-secondary':'sr-only'} role="status">
-        {working?'Translating…':state==='loading'?'Preparing speech…':state!=='idle'?state:translated?'Translation ready':'Original text'}
+        {working?ui('Translating…'):state==='loading'?ui('Preparing speech…'):state!=='idle'?ui(state):translated?ui('Translation ready'):ui('Original text')}
       </span>
-      {error && <p role="alert" className="text-error">{error}</p>}
+      {error && <p role="alert" className="text-error">{ui(error)}</p>}
     </div>
-    {translated && <div className="rounded-lg bg-mint/50 p-3"><h3 className="mb-1 font-medium text-forest">Translation</h3>
+    {translated && <div className="rounded-lg bg-mint/50 p-3"><h3 className="mb-1 font-medium text-forest">{ui("Translation")}</h3>
       <p className={copyStyle} lang={to}>{translation?.translatedText}</p></div>}
   </div>;
 }

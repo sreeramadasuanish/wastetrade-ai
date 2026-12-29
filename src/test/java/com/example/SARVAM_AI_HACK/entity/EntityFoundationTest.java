@@ -111,7 +111,8 @@ class EntityFoundationTest {
     void domainEnumsMatchSchemaValues() {
         assertEquals(Set.of("USER", "ADMIN"), names(UserRole.values()));
         assertEquals(Set.of("ACTIVE", "DISABLED"), names(UserStatus.values()));
-        assertEquals(Set.of("METAL", "PLASTIC", "TEXTILE", "PAPER"), names(MaterialCategory.values()));
+        assertEquals(Set.of("METAL", "PLASTIC", "TEXTILE", "PAPER", "GLASS", "E_WASTE", "RUBBER",
+                "WOOD", "ORGANIC_WASTE", "CONSTRUCTION_WASTE", "OTHER"), names(MaterialCategory.values()));
         assertEquals(Set.of("KG", "TONNE", "PIECE"), names(MaterialUnit.values()));
         assertEquals(Set.of("A", "B", "C"), names(QualityGrade.values()));
         assertEquals(Set.of("DRAFT", "ACTIVE", "PAUSED", "CLOSED", "REMOVED"), names(ListingStatus.values()));

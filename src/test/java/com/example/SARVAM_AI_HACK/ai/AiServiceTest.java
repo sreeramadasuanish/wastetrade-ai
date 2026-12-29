@@ -118,7 +118,7 @@ class AiServiceTest {
 
         String invalidJson = """
                 {
-                  "category": "GLASS",
+                  "category": "UNLISTED_CATEGORY",
                   "unit": "LITRE",
                   "quantity": "-10",
                   "minPrice": "200",

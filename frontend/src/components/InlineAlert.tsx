@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import type { ReactNode } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 
@@ -34,6 +35,7 @@ const config: Record<AlertTone, { classes: string; icon: typeof Info; role: 'sta
 };
 
 export function InlineAlert({ tone = 'info', title, children, action }: InlineAlertProps) {
+  useLanguage();
   const { classes, icon: Icon, role } = config[tone];
   return (
     <div
@@ -43,7 +45,7 @@ export function InlineAlert({ tone = 'info', title, children, action }: InlineAl
       <div className="flex items-start gap-2.5">
         <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div className="min-w-0">
-          {title && <p className="font-semibold">{title}</p>}
+          {title && <p className="font-semibold">{ui(title)}</p>}
           <div className={title ? 'mt-0.5' : ''}>{children}</div>
         </div>
       </div>

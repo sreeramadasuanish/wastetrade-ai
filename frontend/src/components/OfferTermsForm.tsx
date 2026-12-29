@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { useDecision } from '../context/DecisionDialog';
 import {isAxiosError} from 'axios';
 import {ConfirmDialog} from './ConfirmDialog';
@@ -49,6 +50,7 @@ export function OfferTermsForm({
   onSubmit,
   onCancel,
 }: OfferTermsFormProps) {
+  useLanguage();
   const [quantity, setQuantity] = useState(initialQuantity);
   const [pricePerUnit, setPricePerUnit] = useState(initialPrice);
   const baseline = useRef({quantity:initialQuantity, price:initialPrice}).current;
@@ -135,14 +137,14 @@ export function OfferTermsForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      <p className="text-sm text-secondary">Maximum quantity: {maxQuantity} {unit}</p>
-      {exceeds && <InlineAlert tone="warning">Reduce the quantity to the current maximum.</InlineAlert>}
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      <p className="text-sm text-secondary">{ui("Maximum quantity:")} {maxQuantity} {ui(unit)}</p>
+      {exceeds && <InlineAlert tone="warning">{ui("Reduce the quantity to the current maximum.")}</InlineAlert>}
+      {error && <InlineAlert tone="error">{ui(error)}</InlineAlert>}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField
           id="offer-quantity"
-          label={`Quantity (${unit})`}
+          label={`${ui("Quantity")} (${ui(unit)})`}
           required
           error={mergedErrors.quantity}
         >
@@ -154,14 +156,14 @@ export function OfferTermsForm({
             value={quantity}
             onChange={(e) => setQuantity(e.target.value)}
             aria-invalid={Boolean(mergedErrors.quantity)}
-            placeholder="e.g. 500"
+            placeholder={ui("e.g. 500")}
             className={fieldInputClass}
           />
         </FormField>
 
         <FormField
           id="offer-price"
-          label={`Price per ${unit} (INR)`}
+          label={`${ui("Price per")} ${ui(unit)} (INR)`}
           required
           error={mergedErrors.pricePerUnit}
         >
@@ -173,7 +175,7 @@ export function OfferTermsForm({
             value={pricePerUnit}
             onChange={(e) => setPricePerUnit(e.target.value)}
             aria-invalid={Boolean(mergedErrors.pricePerUnit)}
-            placeholder="e.g. 180.00"
+            placeholder={ui("e.g. 180.00")}
             className={fieldInputClass}
           />
         </FormField>
@@ -181,7 +183,7 @@ export function OfferTermsForm({
 
       {estimatedTotal !== null && (
         <p className="text-sm text-secondary">
-          Estimated total:{' '}
+          {ui("Estimated total:")}{' '}
           <strong className="font-semibold text-forest">{estimatedTotal}</strong>
         </p>
       )}
@@ -192,23 +194,23 @@ export function OfferTermsForm({
           setQuantity(terms.quantity);setPricePerUnit(terms.pricePerUnit);setApplied(source);
         }}/>}
       {applied && <div className="space-y-1 text-sm" role="status">
-        <p>{stale?'Conditions changed. Review your draft manually or request a fresh suggestion.':'Suggestion applied. Review or edit the draft before sending.'}</p>
-        {reviewError && <p className="text-error">{reviewError}</p>}
-        <Button variant="ghost" disabled={checking || isLoading} onClick={()=>{setApplied(undefined);setReviewError('');}}>Keep terms and continue manually</Button>
+        <p>{stale?ui('Conditions changed. Review your draft manually or request a fresh suggestion.'):ui('Suggestion applied. Review or edit the draft before sending.')}</p>
+        {reviewError && <p className="text-error">{ui(reviewError)}</p>}
+        <Button variant="ghost" disabled={checking || isLoading} onClick={()=>{setApplied(undefined);setReviewError('');}}>{ui("Keep terms and continue manually")}</Button>
       </div>}
-      <ConfirmDialog open={confirm && !stale} title="Send these terms?"
-        description={quantity+' '+unit+' at INR '+pricePerUnit+' per '+unit+'. Estimated total '+estimatedTotal+'.'}
-        confirmLabel="Confirm and send" onCancel={()=>setConfirm(false)} onConfirm={confirmSend} isLoading={checking || isLoading}/>
+      <ConfirmDialog open={confirm && !stale} title={ui("Send these terms?")}
+        description={quantity+' '+ui(unit)+ui(' at INR ')+pricePerUnit+ui(' per ')+ui(unit)+ui('. Estimated total ')+estimatedTotal+'.'}
+        confirmLabel={ui("Confirm and send")} onCancel={()=>setConfirm(false)} onConfirm={confirmSend} isLoading={checking || isLoading}/>
       <div className="flex flex-wrap justify-end gap-2">
         {onCancel && (
           <Button variant="secondary" onClick={async () => {
             if (!dirty || await ask({title:'Discard unsaved offer terms?',message:'Nothing will be submitted.',confirm:'Discard terms',danger:true})) onCancel();
           }} disabled={isLoading}>
-            Cancel
+            {ui("Cancel")}
           </Button>
         )}
         <Button type="submit" isLoading={isLoading} disabled={disabled || exceeds || stale || checking}>
-          {submitLabel}
+          {ui(submitLabel)}
         </Button>
       </div>
     </form>

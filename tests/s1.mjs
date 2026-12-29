@@ -61,7 +61,7 @@ export async function verify({browser,ui,call,tokens,publish,listing,inventory})
     assert.equal(stream?.status(),200);
     assert.match(stream.headers()['content-type'],/text\/event-stream/);
     assert.ok(stream.headers()['x-market-clock']);
-    assert.equal(live.get('/api/v1/live/calendar')?.status(),200);
+    assert.equal(live.has('/api/v1/live/calendar'),false);
     assert.equal(await p.inputValue('#profile-name'),'My changed name');
     await stay(p,'#profile-name');
     await stay(p,'#profile-name',p=>button(p,'Sign out').first().click());
@@ -119,7 +119,7 @@ export async function verify({browser,ui,call,tokens,publish,listing,inventory})
       assert.equal((await call(actor,path)).material,'Updated copper');
       await button(p,id==='lst'?'Publish listing':'Publish requirement').click();
       await button(p,'Publish').click();
-      await p.getByText(/published and now active/).waitFor();
+      await p.getByRole('region',{name:'Notifications'}).getByText(id==='lst'?'Listing published.':'Requirement published.',{exact:true}).waitFor();
       assert.equal((await call(actor,path)).status,'ACTIVE');
       await dashboard(p);
       await p.waitForURL('**/dashboard');

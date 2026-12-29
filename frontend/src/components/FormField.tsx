@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import type { ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 
@@ -18,11 +19,12 @@ export function FormField({
   error,
   children,
 }: FormFieldProps) {
+  useLanguage();
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <label htmlFor={id} className="text-[13px] font-medium text-ink sm:text-sm">
-          {label}
+          {ui(label)}
           {required && (
             <span className="ml-0.5 text-error" aria-hidden="true">
               *
@@ -36,14 +38,14 @@ export function FormField({
             role="alert"
           >
             <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {error}
+            {ui(error)}
           </span>
         )}
       </div>
       {children}
       {hint && !error && (
         <p id={`${id}-hint`} className="text-xs text-secondary">
-          {hint}
+          {ui(hint)}
         </p>
       )}
     </div>

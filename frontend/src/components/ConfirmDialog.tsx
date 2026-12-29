@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { useModal, trapTab } from './keyboard';
 import { X } from 'lucide-react';
 import { Button } from './Button';
@@ -25,6 +26,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  useLanguage();
   const dialogRef = useModal(open);
 
   if (!open) return null;
@@ -49,13 +51,13 @@ export function ConfirmDialog({
       >
         <div className="flex items-start justify-between gap-4">
           <h2 id="confirm-dialog-title" className="text-lg font-semibold text-ink">
-            {title}
+            {ui(title)}
           </h2>
           <button
             type="button"
             onClick={onCancel}
             disabled={isLoading}
-            aria-label="Close dialog"
+            aria-label={ui("Close dialog")}
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-canvas hover:text-ink cursor-pointer"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -66,14 +68,14 @@ export function ConfirmDialog({
         </p>
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onCancel} disabled={isLoading}>
-            {cancelLabel}
+            {ui(cancelLabel)}
           </Button>
           <Button
             variant={destructive ? 'danger' : 'primary'}
             onClick={onConfirm}
             isLoading={isLoading}
           >
-            {confirmLabel}
+            {ui(confirmLabel)}
           </Button>
         </div>
     </dialog>

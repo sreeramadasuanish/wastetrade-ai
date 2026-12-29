@@ -115,7 +115,8 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
         VoiceAgent.Link link;
         VoiceTools.Intent previous;
         long last=System.currentTimeMillis(),checked=last,started;
-        int turn,active,bytes,mics;
+        int turn,active,bytes,mics,questions;
+        boolean continuous;
         boolean listening,closed,connected,speak;
         Thread work;
 
@@ -139,7 +140,7 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
         synchronized void check(){
             long now=System.currentTimeMillis();
             if(!valid() || (ws==null && now>handshake) || now-last>60000){stop();return;}
-            if(listening && now-started>(connected?25000:12000)) fail(active);
+            if(listening && (connected ? work==null && now-last>25000 : now-started>12000)) fail(active);
             if(now-checked>=5000){
                 checked=now;
                 try{tools.authorize(owner);}catch(RuntimeException e){stop();}
@@ -154,7 +155,7 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
         }
         void closeSocket(){try{if(ws!=null && ws.isOpen())ws.close();}catch(Exception ignored){}}
         void cancel(){
-            active=0;listening=false;connected=false;
+            active=0;listening=false;connected=false;continuous=false;
             if(link!=null){link.close();link=null;}
             // A worker reporting its own failure must still be able to send the error frame.
             if(work!=null && work!=Thread.currentThread())work.interrupt();
@@ -187,16 +188,17 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
             speak=node.path("speak").asBoolean();
             if(action.equals("ask") && node.size()==4 && node.path("text").isString()){
                 ask(n,node.path("text").asString());
-            } else if(action.equals("listen") && node.size()==3){
+            } else if((action.equals("listen") || action.equals("conversation")) && node.size()==3){
+                continuous=action.equals("conversation");
                 if(!microphoneEnabled() || ++mics>6){fail(n);return;}
                 started=last;listening=true;bytes=0;
                 run(n,()->{
                     tools.authorize(owner);
                     synchronized(this){if(active!=n || !valid())return;}
-                    var upstream=agent.connect(language,()->ready(n),text->heard(n,text),()->lost(n));
+                    var upstream=agent.connect(language,()->ready(n),()->speech(n),text->heard(n,text),()->lost(n));
                     synchronized(this){
                         if(active!=n || !listening || !valid())upstream.close();
-                        else {link=upstream;if(connected)send(Map.of("type","listen","id",n));}
+                        else {link=upstream;work=null;if(connected)send(Map.of("type","listen","id",n));}
                     }
                 });
             } else stop();
@@ -207,10 +209,19 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
             if(link!=null)send(Map.of("type","listen","id",n));
         }
         synchronized void lost(int n){if(listening)fail(n);}
+        synchronized void speech(int n){
+            if(active==n && continuous && connected && bytes>0)
+                send(Map.of("type","interrupt","id",n));
+        }
         synchronized void heard(int n,String text){
             if(active!=n || !listening || !connected || bytes==0)return;
-            listening=false;connected=false;
-            if(link!=null){link.close();link=null;}
+            if(continuous){
+                if(work!=null)work.interrupt();
+                last=System.currentTimeMillis();
+            }else{
+                listening=false;connected=false;
+                if(link!=null){link.close();link=null;}
+            }
             ask(n,text);
         }
         synchronized void feed(byte[] data){
@@ -222,7 +233,7 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
             try{link.audio(data);}catch(Exception error){fail(active);}
         }
         void ask(int n,String text){
-            if(text.isBlank() || text.length()>600 || text.chars().anyMatch(Character::isISOControl)){fail(n);return;}
+            if(++questions>20 || text.isBlank() || text.length()>600 || text.chars().anyMatch(Character::isISOControl)){fail(n);return;}
             send(Map.of("type","processing","text",text,"id",n));
             var prior=previous;
             boolean withAudio=speak;
@@ -231,14 +242,15 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
                         ? "hi-IN" : language;
                 var result=tools.ask(owner,locale,text,prior,withAudio,()->{
                     synchronized(this){
-                        if(!valid() || active!=n || Thread.currentThread().isInterrupted())throw new CancellationException();
+                        if(!valid() || active!=n || work!=Thread.currentThread() || Thread.currentThread().isInterrupted())throw new CancellationException();
                     }
                 });
                 synchronized(this){
-                    if(active!=n || !valid())return;
+                    if(active!=n || !valid() || work!=Thread.currentThread())return;
                     previous=result.intent();
                     last=System.currentTimeMillis();
-                    active=0;work=null;
+                    if(!continuous)active=0;
+                    work=null;
                     boolean audio=result.audio()!=null && result.audio().length<=2000000;
                     send(Map.of("type","answer","id",n,"answer",result.answer(),"audio",audio,"at",Instant.now()));
                     if(audio)send(result.audio());
@@ -249,8 +261,11 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
             if(!valid() || !workers.tryAcquire()){fail(n);return;}
             work=Thread.startVirtualThread(()->{
                 try{fn.execute();}
-                catch(DomainException e){fail(n,e.getCode());}
-                catch(Exception e){fail(n);}
+                catch(Exception e){
+                    synchronized(this){
+                        if(work==Thread.currentThread())fail(n,e instanceof DomainException d ? d.getCode() : "AI_INVALID_RESULT");
+                    }
+                }
                 finally{workers.release();}
             });
         }

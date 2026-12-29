@@ -20,6 +20,15 @@ public class EditorAiController {
     private final ConsistencyService checker;
     private final DocumentService documents;
     private final JwtService jwt;
+    private final DictationService dictation;
+
+    @PostMapping(path="/dictate",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    ResponseEntity<DictationService.Review> dictate(@RequestPart("audio") MultipartFile audio,
+            @RequestParam(required=false) String languageCode,
+            @RequestParam(defaultValue="") String spelling, @RequestParam(defaultValue="") String heardAs,
+            @ModelAttribute(value="editorSession",binding=false) Session session) {
+        return response(dictation.review(audio,languageCode,spelling.strip(),heardAs.strip(),session),HttpStatus.OK);
+    }
 
     @ModelAttribute("editorSession")
     Session session(@AuthenticationPrincipal AuthenticatedUser user, HttpServletRequest http) {

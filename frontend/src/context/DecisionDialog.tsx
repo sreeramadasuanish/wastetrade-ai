@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../components/Button';
 import { extractErrorMessage, getStoredToken } from '../services/api';
@@ -35,6 +36,7 @@ export function DecisionProvider({children}:{children:ReactNode}) {
 }
 
 function Prompt({title,message,confirm,cancel,danger,save,beforeConfirm,done}:Decision & {done:(ok:boolean)=>void}) {
+  useLanguage();
   const ref = useRef<HTMLDialogElement>(null);
   const [busy,setBusy] = useState('');
   const [error,setError] = useState('');
@@ -75,14 +77,14 @@ function Prompt({title,message,confirm,cancel,danger,save,beforeConfirm,done}:De
       if(e.shiftKey && e.target===first){e.preventDefault();last.focus();}
       if(!e.shiftKey && e.target===last){e.preventDefault();first.focus();}
     }}>
-    <h2 id="decision-title" className="text-lg font-semibold">{title}</h2>
-    <p id="decision-message" className="my-3 text-sm text-secondary">{message}</p>
-    {error && <p role="alert" className="mb-3 text-sm text-error">{error}</p>}
+    <h2 id="decision-title" className="text-lg font-semibold">{ui(title)}</h2>
+    <p id="decision-message" className="my-3 text-sm text-secondary">{ui(message)}</p>
+    {error && <p role="alert" className="mb-3 text-sm text-error">{ui(error)}</p>}
     <div className="flex flex-col gap-2" aria-busy={!!busy}>
-      <Button disabled={!!busy} variant="secondary" onClick={()=>done(false)}>{cancel ?? 'Continue editing'}</Button>
-      {save && <Button disabled={!!busy} isLoading={busy==='save'} onClick={()=>choose('save',save)}>Save draft &amp; leave</Button>}
+      <Button disabled={!!busy} variant="secondary" onClick={()=>done(false)}>{cancel ?? ui('Continue editing')}</Button>
+      {save && <Button disabled={!!busy} isLoading={busy==='save'} onClick={()=>choose('save',save)}>{ui("Save draft & leave")}</Button>}
       <Button disabled={!!busy} variant={danger?'danger':'primary'} isLoading={busy==='confirm'}
-        onClick={()=>choose('confirm',beforeConfirm)}>{confirm}</Button>
+        onClick={()=>choose('confirm',beforeConfirm)}>{ui(confirm)}</Button>
     </div>
   </dialog>;
 }

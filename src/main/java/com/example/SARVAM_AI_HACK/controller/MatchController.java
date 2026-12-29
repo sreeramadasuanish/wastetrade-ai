@@ -27,17 +27,19 @@ public class MatchController {
             @RequestParam UUID requirementId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "12") int size,
+            @RequestParam java.util.Map<String,String> filters,
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
-        return ResponseEntity.ok(matchingService.findMatches(requirementId, principal, page, size));
+        return ResponseEntity.ok(matchingService.findMatches(requirementId, principal, page, size, filters));
     }
 
     @GetMapping("/eligible")
     public ResponseEntity<PageResponse<DistinctMatchResponse>> getDistinctEligibleMatches(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "12") int size,
+            @RequestParam java.util.Map<String,String> filters,
             @AuthenticationPrincipal AuthenticatedUser principal
     ) {
-        return ResponseEntity.ok(matchingService.findDistinctMatches(principal, page, size));
+        return ResponseEntity.ok(matchingService.findDistinctMatches(principal, page, size, filters));
     }
 }

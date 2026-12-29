@@ -14,6 +14,7 @@ export function pdf(lines=['Copper 12 KG INR 12 Pune']) {
 }
 const jobs=new Map(),errors=[];
 let mode='',checks=0,uploads=0;
+export function consistencyMode(fault){mode=fault;}
 const source={material:'Copper',category:'METAL',quantity:'12',unit:'KG',description:'Sorted copper',location:'Pune'};
 const listing={...source,quality:'A',pricePerUnit:'INR 12',availableFrom:'2025-01-01'};
 const need={...source,minimumQuality:'B',minPrice:'INR 10',maxPrice:'INR 20',requiredFrom:'2025-01-01'};
@@ -30,14 +31,18 @@ export async function provider(req,res) {
     if(req.url==='/v2/systemone'){
       const {model,state,questions}=JSON.parse(raw);
       assert.equal(model,'sarvam-prism');
-      assert.deepEqual(Object.keys(state).sort(),['category','description','material']);
+      assert.deepEqual(Object.keys(state).sort(),questions.description?['category','description','material']:['category','material']);
       checks++;
       if(fault==='providerOff')return respond({},403);
       if(fault==='delay')await wait(900);
       const answers={};
       for(const [k,v] of Object.entries(questions)){
-        const choice=fault==='bad'?'UNKNOWN':fault==='mismatch'?'INCONSISTENT':fault==='unknown'?'INSUFFICIENT':'CONSISTENT';
-        answers[k]={type:'choice',choice,confidence:0.8,probabilities:Object.fromEntries(Object.keys(v.criteria).map(x=>[x,x===choice?0.9:0.05]))};
+        const expected={'Copper scrap':'METAL','Cotton fabric':'TEXTILE','Cardboard':'PAPER','Mixed waste':'INSUFFICIENT'};
+        const choice=fault==='bad'?'UNKNOWN':fault==='unknown'?'INSUFFICIENT':k==='category'
+          ?(['mismatch','delay'].includes(fault)?(state.category==='METAL'?'PLASTIC':'METAL'):expected[state.material]??state.category)
+          :fault==='notes'?'INCONSISTENT':'CONSISTENT';
+        const options=Object.keys(v.criteria);
+        answers[k]={type:'choice',choice,confidence:0.8,probabilities:Object.fromEntries(options.map(x=>[x,x===choice?0.9:0.1/(options.length-1)]))};
       }
       return respond({model,answers});
     }
@@ -92,6 +97,10 @@ export async function verify({browser,ui,api,call,listing:stock,tokens,publish,i
     }
     const absent=await call('buyer',check,{...draft,target:'REQUIREMENT',description:null});
     assert.equal(absent.findings[1].code,'INSUFFICIENT');
+    const callsBefore=checks;
+    const incomplete=await call('buyer',check,{...draft,material:'1?'});
+    assert.ok(incomplete.findings.every(f=>f.code==='INSUFFICIENT'&&!f.suggestedCategory));
+    assert.equal(callsBefore,checks);
     mode='providerOff';await call('buyer',check,draft,503);
     mode='bad';await call('buyer',check,draft,502);
     const foreign=await publish('supplier','listings',stock('Aluminium'));
@@ -181,17 +190,23 @@ export async function verify({browser,ui,api,call,listing:stock,tokens,publish,i
         await wait(1200);
         await btn(panel,'Resume review').click();
       }
+      await panel.getByLabel('Select row 1').waitFor();
+      mode='mismatch';
+      const rowChecks=checks;
+      const checked=page.waitForResponse(r=>r.url().endsWith('/ai/consistency')&&r.request().method()==='POST');
       await panel.getByLabel('Select row 1').check();
+      const result=await checked;
+      assert.equal(result.status(),200);
+      assert.equal((await result.json()).findings[0].suggestedCategory,'PLASTIC');
       assert.equal(uploads,prior+1);
       const first=panel.locator('fieldset').first();
       await first.getByText(/Source page 1/).waitFor();
       const material=first.locator('input[name=material]');
+      await btn(first,'Change to Plastic').waitFor();
+      assert.equal(checks,rowChecks+1);
       await material.fill('Copper wire');
-      mode='mismatch';
-      await btn(first,'Check consistency').click();
-      await first.getByText(/Possible mismatch/).first().waitFor();
+      assert.equal(await btn(first,'Change to Plastic').count(),0);
       await material.fill('Copper');
-      assert.equal(await first.getByText(/Possible mismatch/).count(),0);
       if(supply){
         await panel.getByLabel('Select row 2').check();
         const second=panel.locator('fieldset').nth(1);
@@ -210,6 +225,7 @@ export async function verify({browser,ui,api,call,listing:stock,tokens,publish,i
       await btn(page,'Confirm and save drafts').click();
       const link=panel.getByRole('link',{name:'Open saved draft 1'});
       await link.waitFor();
+      await page.getByRole('region',{name:'Notifications'}).getByText(supply?'Some PDF drafts saved. Review the remaining rows.':'Selected PDF drafts saved.',{exact:true}).waitFor();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
       const id=(await link.getAttribute('href')).split('/')[2];
       links.push(id);
@@ -225,16 +241,11 @@ export async function verify({browser,ui,api,call,listing:stock,tokens,publish,i
       await btn(page,supply?'Publish listing':'Publish requirement').waitFor();
       await field.waitFor();
       assert.equal(await field.inputValue(),'Copper');
-      mode='delay';
       const before=checks;
-      await btn(page,'Check consistency').click();
-      for(let i=0;i<100&&checks===before;i++)await wait(15);
-      assert.equal(checks,before+1);
-      await field.fill('Temporary');await wait(1050);
-      assert.equal(await btn(page,'Dismiss check').count(),0);
+      assert.equal(await btn(page,'Check consistency').count(),0);
+      await field.fill('Temporary');
       await field.fill('Copper');
-      await btn(page,'Check consistency').click();
-      await btn(page,'Dismiss check').click();
+      assert.equal(checks,before);
       const publishButton=btn(page,supply?'Publish listing':'Publish requirement');
       await publishButton.click();
       const response=page.waitForResponse(r=>r.url().endsWith('/'+id+'/publish'));

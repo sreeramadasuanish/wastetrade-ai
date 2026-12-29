@@ -19,7 +19,7 @@ export async function verify({browser,ui,call,listing,tokens,password,sql,publis
     return p;
   }
   const button=(p,name)=>p.getByRole('button',{name,exact:true});
-  const notice=(p,text)=>p.locator('aside[aria-label="Market updates"]').getByText(text).first().waitFor();
+  const cleanHeader=async p=>assert.equal(await p.locator('aside[aria-label="Market updates"]').count(),0);
   const fits=async p=>assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow '+p.url());
   move(1);
   if(process.argv.includes('--races')){
@@ -145,8 +145,8 @@ export async function verify({browser,ui,call,listing,tokens,password,sql,publis
   }
   await check(0,0,0,0,0,0,0,0);
   await cross(1);
-  await Promise.all([notice(dash,/New eligible supply/),notice(seller,/Listing started/)]);
   await check(0,0,1,0,0,0,0,0);
+  await Promise.all(pages.map(cleanHeader));
   const pair={listingId:a.id,requirementId:req.id};
   const answer=await call('buyer','ai/explain',pair);
   assert.ok(answer.explanation.includes('/100') && !answer.explanation.includes('Fixture explanation'));
@@ -169,8 +169,8 @@ export async function verify({browser,ui,call,listing,tokens,password,sql,publis
   await call('supplier','deals/'+id+'/complete',{});
   await check(0,40,1,0,0,0,1,1);
   await cross(4);
-  await Promise.all([notice(page,/Requirement expired/),notice(seller,/Listing expired/)]);
   await check(0,40,0,0,0,0,1,1);
+  await Promise.all(pages.map(cleanHeader));
   await page.getByText('Unmet at present: 60 KG').waitFor();
   assert.deepEqual((await call('buyer','offers/'+bid.id)).revisions.map(o=>o.status),['SUPERSEDED','ACCEPTED']);
   await call('other','deals/'+id,undefined,403);

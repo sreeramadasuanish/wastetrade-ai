@@ -1,10 +1,13 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { categories, categoryName } from '../utils/categories';
+import { useToast } from '../context/ToastContext';
 import { useDecision } from '../context/DecisionDialog';
 import axios from 'axios';
 import {useEffect, useRef, useState} from 'react';
 import {Link, useSearchParams} from 'react-router-dom';
 import {Button} from './Button';
 import {ConfirmDialog} from './ConfirmDialog';
-import {ConsistencyCheck} from './ConsistencyCheck';
+import {ConsistencyHint,useConsistency} from './ConsistencyCheck';
 import {notesLimit} from './NotesField';
 import {fieldInputClass} from './FormField';
 import {useReading} from '../context/ReadingContext';
@@ -16,9 +19,10 @@ import {abandon, getLimits, readJob, saveRows, submitPdf,
 
 const route=(target:Target)=>target==='LISTING'?'/listings':'/requirements';
 export function DocumentLink({target}:{target:Target}) {
+  useLanguage();
   return <Link to={route(target)+'/new?document=1'}
     className="inline-flex min-h-11 items-center rounded-xl border border-border-subtle bg-white px-4 text-sm font-medium text-forest">
-    Import from PDF
+    {ui("Import from PDF")}
   </Link>;
 }
 
@@ -28,51 +32,75 @@ const labels:Record<string,string>={
   quality:'Grade',minimumQuality:'Minimum grade',description:'Notes',
   availableFrom:'Available from',availableUntil:'Available until',requiredFrom:'Required from',requiredBy:'Required by'
 };
-const options:Record<string,string[]>={category:['METAL','PLASTIC','PAPER','TEXTILE'],unit:['KG','TONNE','PIECE'],
+const options:Record<string,string[]>={category:categories,unit:['KG','TONNE','PIECE'],
   quality:['A','B','C'],minimumQuality:['A','B','C']};
 
-function RowEditor({row,target,change}:{row:ReviewRow;target:Target;change:(value:ReviewRow)=>void}) {
+function ReviewEntry({row,target,update,busy}:{row:Entry;target:Target;update:(key:number,partial:Partial<Entry>)=>void;busy:boolean}) {
+  useLanguage();
+  const checked=useRef(false);
+  const review=useConsistency(target);
+  return <fieldset disabled={!!busy} className="min-w-0 space-y-3 rounded-xl border border-border-subtle p-3">
+        <legend className="max-w-full break-words font-semibold">{ui("Row")} {row.key} · {row.fields.material || ui('Unknown material')}</legend>
+        {row.receipt?.draftId ? <Link className="font-medium text-forest underline" to={route(target)+'/'+row.receipt.draftId+'/edit'}>
+          {ui("Open saved draft")} {row.key}</Link> : <>
+          <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={row.selected}
+            onChange={e=>{
+              if(e.target.checked && !checked.current){checked.current=true;void review.inspect(row.fields);}
+              update(row.key,{selected:e.target.checked});
+            }}/>{ui("Select row")} {row.key}</label>
+          {row.warnings.length>0 && <p className="text-amber-800">{ui("Extraction notes ·")} {row.warnings.join(' ')}</p>}
+          {row.receipt?.error && <p role="alert" className="text-error">{row.receipt.error}</p>}
+          {row.selected && <RowEditor row={row} target={target} review={review}
+            change={next=>update(row.key,{fields:next.fields,receipt:undefined})}/>}
+        </>}
+      </fieldset>;
+}
+
+function RowEditor({row,target,review,change}:{row:ReviewRow;target:Target;review:ReturnType<typeof useConsistency>;change:(value:ReviewRow)=>void}) {
+  useLanguage();
   const listing=target==='LISTING';
   const fields=['material','category','quantity','unit',...(listing?['quality','pricePerUnit','availableFrom','availableUntil']
     :['minimumQuality','minPrice','maxPrice','requiredFrom','requiredBy']),'location','description'];
   return <>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{fields.map(k=>{
+      const edit=(value:string)=>{review.clear(k);change({...row,fields:{...row.fields,[k]:value}});};
       const props={className:fieldInputClass+' w-full min-w-0',name:k,value:row.fields[k]||'',
         onChange:(e:React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>)=>
-          change({...row,fields:{...row.fields,[k]:e.target.value}})};
+          edit(e.target.value)};
       const ev=row.evidence[k];
       const optional=k==='availableUntil'||k==='requiredBy'||k==='description';
-      return <label key={k} className="grid min-w-0 content-start gap-1 text-sm">
-        <span>{labels[k]}{optional?' (optional)':' *'}</span>
-        {options[k]?<select {...props}><option value="">Choose…</option>
-          {options[k].map(v=><option key={v}>{v}</option>)}</select>
+      return <div key={k} className={k==='description'?'sm:col-span-2':''}><label className="grid min-w-0 content-start gap-1 text-sm">
+        <span>{ui(labels[k])}{optional?ui(' (optional)'):' *'}</span>
+        {options[k]?<select {...props}><option value="">{ui("Choose…")}</option>
+          {options[k].map(v=><option key={v} value={v}>{k==='category'?ui(categoryName(v)):v}</option>)}</select>
           : k==='description'?<><textarea {...props} rows={3} maxLength={notesLimit}/>
-            <span className="text-xs text-secondary">{props.value.length} / {notesLimit} characters</span></>
+            <span className="text-xs text-secondary">{props.value.length} / {notesLimit} {ui("characters")}</span></>
           : <input {...props} type={/From$|Until$|By$/.test(k)?'date':'text'}
             inputMode={/price|quantity/i.test(k)?'decimal':undefined} />}
-        {ev && <span className="text-xs text-secondary">Source {ev.page?'page '+ev.page:''}
-          {ev.confidence!=null?' · '+Math.round(ev.confidence*100)+'% confidence':''}</span>}
-      </label>;
+        {ev && <span className="text-xs text-secondary">{ui("Source")} {ev.page?ui('page ')+ev.page:''}
+          {ev.confidence!=null?' · '+Math.round(ev.confidence*100)+ui('% confidence'):''}</span>}
+      </label><ConsistencyHint field={k} material={row.fields.material} review={review} change={edit}/></div>;
     })}</div>
-    <ConsistencyCheck target={target} fields={{material:row.fields.material||'',category:row.fields.category||'',
-      description:row.fields.description}}/>
   </>;
 }
 
 export function DocumentImport({target,onDirty,onBusy}:{target:Target;onDirty:(d:boolean)=>void;onBusy:(b:boolean)=>void}) {
+  useLanguage();
   const {documents,availability}=useReading();
   const [params]=useSearchParams();
   const [open,setOpen]=useState(params.get('document')==='1');
-  return <section className="min-w-0 space-y-3 rounded-2xl border border-border-subtle bg-white p-4" aria-label="Document import">
+  return <section className="min-w-0 space-y-3 rounded-2xl border border-border-subtle bg-white p-4" aria-label={ui("Document import")}>
     <button type="button" className="min-h-11 text-left font-semibold text-forest underline" aria-expanded={open}
-      onClick={()=>setOpen(!open)}>Import from PDF</button>
-    {open && !documents && <p role="status">{availability==='loading'?'Checking PDF import…':'PDF import is unavailable for this session. You can enter the details manually or ask your administrator to enable document extraction.'}</p>}
+      onClick={()=>setOpen(!open)}>{ui("Import from PDF")}</button>
+    {open && !documents && <p role="status">{availability==='loading'?ui('Checking PDF import…'):ui('PDF import is unavailable for this session. You can enter the details manually or ask your administrator to enable document extraction.')}</p>}
     {documents && <div hidden={!open}><ImportPanel target={target} visible={open} onDirty={onDirty} onBusy={onBusy}/></div>}
   </section>;
 }
 
 type Entry=ReviewRow & {selected:boolean;receipt?:Receipt};
 function ImportPanel({target,visible,onDirty,onBusy}:{target:Target;visible:boolean;onDirty:(d:boolean)=>void;onBusy:(b:boolean)=>void}) {
+  useLanguage();
+  const notify = useToast();
   const ask=useDecision();
   const {user}=useAuth();
   const current=useCurrentView(target);
@@ -203,20 +231,23 @@ function ImportPanel({target,visible,onDirty,onBusy}:{target:Target;visible:bool
     setError('');
     try {
       const receipts=await saveRows(job.id,crypto.randomUUID(),selected);
-      if(current())for(const receipt of receipts)update(receipt.key,{receipt,selected:!receipt.draftId});
+      if(current()){
+        for(const receipt of receipts)update(receipt.key,{receipt,selected:!receipt.draftId});
+        const saved=receipts.filter(row=>row.draftId);
+        if(saved.length)notify(saved.length===selected.length?'pdfSaved':'pdfPartial',saved.map(row=>row.draftId).join(','));
+      }
     } catch(e) {
       if(current())setError(extractErrorMessage(e)+' Retry the same rows to recover saved draft IDs.');
     } finally { if(current()){setBusy('');setConfirm(false);} }
   }
 
   return <div className="min-w-0 space-y-4 text-sm">
-    <p className="text-xs text-secondary">Share only authorized PDFs with Sarvam. Files may be retained for eight days.</p>
-    {!limits && !error && <p role="status">Loading upload limits…</p>}
-    {!limits && error && <Button variant="secondary" onClick={()=>{setError('');setAttempt(n=>n+1);}}>Retry limits</Button>}
+    <p className="text-xs text-secondary">{ui("Share only authorized PDFs with Sarvam. Files may be retained for eight days.")}</p>
+    {!limits && !error && <p role="status">{ui("Loading upload limits…")}</p>}
+    {!limits && error && <Button variant="secondary" onClick={()=>{setError('');setAttempt(n=>n+1);}}>{ui("Retry limits")}</Button>}
     {limits && <details className="text-xs text-secondary">
-      <summary className="cursor-pointer py-1">File limits and privacy</summary>
-      <p>One static PDF · {limits.bytes/1048576} MB · {limits.pages} pages · {limits.rows} rows. Review within {limits.minutes} minutes.
-        WasteTrade keeps temporary job details and saved draft references. Cancelling here may not stop Sarvam processing or delete its copy.</p>
+      <summary className="cursor-pointer py-1">{ui("File limits and privacy")}</summary>
+      <p>{ui("One static PDF ·")} {limits.bytes/1048576} {ui("MB ·")} {limits.pages} {ui("pages ·")} {limits.rows} {ui("rows. Review within")} {limits.minutes} {ui("minutes. WasteTrade keeps temporary job details and saved draft references. Cancelling here may not stop Sarvam processing or delete its copy.")}</p>
     </details>}
     {!request && limits && <div className="grid gap-3">
       <label className="cursor-pointer rounded-xl border-2 border-dashed border-emerald/50 bg-mint/40 p-4 text-center focus-within:ring-2"
@@ -226,49 +257,38 @@ function ImportPanel({target,visible,onDirty,onBusy}:{target:Target;visible:bool
           if(e.dataTransfer.files.length!==1){setError('Choose one PDF.');return;}
           setFile(e.dataTransfer.files[0]);setError('');
         }}>
-        <input type="file" ref={picker} className="sr-only" aria-label="Material PDF" accept="application/pdf,.pdf"
+        <input type="file" ref={picker} className="sr-only" aria-label={ui("Material PDF")} accept="application/pdf,.pdf"
           disabled={!!busy} onChange={e=>{setFile(e.target.files?.[0]);setError('');e.target.value='';}} />
-        <strong className="text-forest">Choose PDF</strong> or drop it here
-        <span className="mt-1 block text-xs text-secondary">Up to {limits.bytes/1048576} MB · {limits.pages} pages</span>
+        <strong className="text-forest">{ui("Choose PDF")}</strong> {ui("or drop it here")}
+        <span className="mt-1 block text-xs text-secondary">{ui("Up to")} {limits.bytes/1048576} {ui("MB ·")} {limits.pages} {ui("pages")}</span>
       </label>
-      {file && <p className="break-all">{file.name} · {Math.ceil(file.size/1024)} KB</p>}
-      <Button disabled={!file || !!busy} onClick={()=>start(true)}>Extract materials</Button>
+      {file && <p className="break-all">{file.name} · {Math.ceil(file.size/1024)} {ui("KB")}</p>}
+      <Button disabled={!file || !!busy} onClick={()=>start(true)}>{ui("Extract materials")}</Button>
     </div>}
     <div role="status" className="space-y-2">
-      {error && <p className="text-error">{error}</p>}
-      {(busy || (waiting && !error)) && <progress aria-label="Import progress" className="h-1.5 w-full accent-forest"/>}
-      {busy && <p>{busy}</p>}
-      {!busy && waiting && !error && <p>Extracting material rows… You can continue with the manual form.</p>}
-      {job?.state==='REVIEW' && <p>Submission could not be confirmed. Check with the provider before uploading again to avoid a duplicate charge.</p>}
-      {job?.state==='FAILED' && <p>Extraction failed. End this review and try a different PDF or continue manually.</p>}
-      {request && !busy && !job && <p>Resume the previous upload without submitting it again. Unsaved edits are only kept on this page.</p>}
+      {error && <p className="text-error">{ui(error)}</p>}
+      {(busy || (waiting && !error)) && <progress aria-label={ui("Import progress")} className="h-1.5 w-full accent-forest"/>}
+      {busy && <p>{ui(busy)}</p>}
+      {!busy && waiting && !error && <p>{ui("Extracting material rows… You can continue with the manual form.")}</p>}
+      {job?.state==='REVIEW' && <p>{ui("Submission could not be confirmed. Check with the provider before uploading again to avoid a duplicate charge.")}</p>}
+      {job?.state==='FAILED' && <p>{ui("Extraction failed. End this review and try a different PDF or continue manually.")}</p>}
+      {request && !busy && !job && <p>{ui("Resume the previous upload without submitting it again. Unsaved edits are only kept on this page.")}</p>}
     </div>
     {request && <div className="flex flex-wrap gap-2">
       {!busy && limits && (!job || (error && waiting)) &&
-        <Button variant="secondary" onClick={()=>start(false)}>Resume review</Button>}
+        <Button variant="secondary" onClick={()=>start(false)}>{ui("Resume review")}</Button>}
       <Button variant="ghost" disabled={!!busy && !task.current} onClick={clear}>
-        {waiting || busy?'Cancel import':'End review'}
+        {waiting || busy?ui('Cancel import'):ui('End review')}
       </Button>
     </div>}
     {!!entries.length && <>
-      <p className="font-medium">{entries.length} materials found · Select and review {target==='LISTING'?'listing':'requirement'} drafts. Prices in INR. * Required</p>
-      {entries.map(row=><fieldset key={row.key} disabled={!!busy} className="min-w-0 space-y-3 rounded-xl border border-border-subtle p-3">
-        <legend className="max-w-full break-words font-semibold">Row {row.key} · {row.fields.material || 'Unknown material'}</legend>
-        {row.receipt?.draftId ? <Link className="font-medium text-forest underline" to={route(target)+'/'+row.receipt.draftId+'/edit'}>
-          Open saved draft {row.key}</Link> : <>
-          <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={row.selected}
-            onChange={e=>update(row.key,{selected:e.target.checked})}/>Select row {row.key}</label>
-          {row.warnings.length>0 && <p className="text-amber-800">Extraction notes · {row.warnings.join(' ')}</p>}
-          {row.receipt?.error && <p role="alert" className="text-error">{row.receipt.error}</p>}
-          {row.selected && <RowEditor row={row} target={target}
-            change={next=>update(row.key,{fields:next.fields,receipt:undefined})}/>}
-        </>}
-      </fieldset>)}
+      <p className="font-medium">{entries.length} {ui("materials found · Sarvam checks selected rows. Review")} {target==='LISTING'?ui('listing'):ui('requirement')} {ui("drafts. Prices in INR. * Required")}</p>
+      {entries.map(row=><ReviewEntry key={row.key} row={row} target={target} busy={!!busy} update={update}/>)}
       {entries.some(e=>!e.receipt?.draftId) &&
-        <Button disabled={!!busy || !selected.length} onClick={()=>setConfirm(true)}>Review selected drafts ({selected.length})</Button>}
-      <ConfirmDialog open={confirm} title="Save reviewed drafts?"
-        description={'Confirm the values and dates for rows '+selected.map(e=>e.key).join(', ')+'. Only these rows will be saved. Each draft requires separate publication.'}
-        confirmLabel="Confirm and save drafts" isLoading={!!busy} onCancel={()=>setConfirm(false)} onConfirm={save}/>
+        <Button disabled={!!busy || !selected.length} onClick={()=>setConfirm(true)}>{ui("Review selected drafts (")}{selected.length})</Button>}
+      <ConfirmDialog open={confirm} title={ui("Save reviewed drafts?")}
+        description={ui('Confirm the values and dates for rows ')+selected.map(e=>e.key).join(', ')+ui('. Only these rows will be saved. Each draft requires separate publication.')}
+        confirmLabel={ui("Confirm and save drafts")} isLoading={!!busy} onCancel={()=>setConfirm(false)} onConfirm={save}/>
     </>}
   </div>;
 }

@@ -1,3 +1,5 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { useToast } from '../context/ToastContext';
 import { ActionLink } from '../components/Button';
 import { NegotiationPanel } from '../components/NegotiationPanel';
 import { ReadingControls } from '../components/ReadingControls';
@@ -47,6 +49,8 @@ export function OfferHistoryPage() {
 }
 
 function Negotiation({ id }: {id: string}) {
+  useLanguage();
+  const notify = useToast();
   const { user } = useAuth();
   const navigate = useNavigate();
   const {state} = useLocation();
@@ -55,7 +59,6 @@ function Negotiation({ id }: {id: string}) {
   const [history, setHistory] = useState<OfferHistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [counterId, setCounterId] = useState<string | null>(null);
@@ -119,7 +122,6 @@ function Negotiation({ id }: {id: string}) {
     setCounterSubmitting(true);
     setCounterFieldErrors({});
     setNotice(null);
-    setFeedback(null);
     const routeAtSubmit = window.location.pathname;
     try {
       const created = await counterOffer(latest.id, { ...values, reviewToken: latest.reviewToken });
@@ -127,7 +129,7 @@ function Negotiation({ id }: {id: string}) {
       const destination = `/offers/${created.id}`;
       markCounterSaved(destination);
       setCounterId(null);
-      setFeedback('Counteroffer submitted.');
+      notify('counterSent', created.id);
       navigate(destination, { replace: true, state });
     } catch (err) {
       if (!currentView()) return;
@@ -148,22 +150,22 @@ function Negotiation({ id }: {id: string}) {
     setActionLoading(true);
     setError(null);
     setNotice(null);
-    setFeedback(null);
     try {
       if (pendingAction === 'accept') {
         const routeAtSubmit = window.location.pathname;
         const deal = await acceptOffer(latest.id, latest.reviewToken);
         if (!currentView() || window.location.pathname !== routeAtSubmit) return;
         setConfirmation(null);
+        notify('offerAccepted', deal.id);
         navigate(`/deals/${deal.id}`, { replace: true });
         return;
       }
       if (pendingAction === 'reject') {
         await rejectOffer(latest.id);
-        setFeedback('Offer rejected.');
+        notify('offerRejected', latest.id);
       } else {
         await withdrawOffer(latest.id);
-        setFeedback('Offer withdrawn.');
+        notify('offerWithdrawn', latest.id);
       }
       setConfirmation(null);
       await refreshView();
@@ -177,7 +179,7 @@ function Negotiation({ id }: {id: string}) {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={history?.listingMaterial ?? 'Offer negotiation'}
+        title={history?.listingMaterial ?? ui('Offer negotiation')}
         description={
           history
             ? `${history.buyerBusinessName} ↔ ${history.supplierBusinessName}`
@@ -185,37 +187,36 @@ function Negotiation({ id }: {id: string}) {
         }
         action={
           <div className="flex flex-wrap gap-2">
-            <ActionLink to={{pathname:"/offers", search:state?.returnSearch || ""}} variant="secondary"><ArrowLeft className="h-4 w-4" />Back to Offers</ActionLink>
+            <ActionLink to={{pathname:"/offers", search:state?.returnSearch || ""}} variant="secondary"><ArrowLeft className="h-4 w-4" />{ui("Back to Offers")}</ActionLink>
             {history && (latest?.listingDiscoverable || history.supplierBusinessId === user?.businessId) && (
-              <ActionLink to={`/listings/${history.listingId}`} variant="secondary">View listing</ActionLink>
+              <ActionLink to={`/listings/${history.listingId}`} variant="secondary">{ui("View listing")}</ActionLink>
             )}
           </div>
         }
       />
 
-      {notice && <InlineAlert tone="warning">{notice}</InlineAlert>}
-      {feedback && <InlineAlert tone="success">{feedback}</InlineAlert>}
+      {notice && <InlineAlert tone="warning">{ui(notice)}</InlineAlert>}
 
       {loading && (
         <div role="status" className="flex items-center gap-2 py-12 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading negotiation history…</span>
+          <span>{ui("Loading negotiation history…")}</span>
         </div>
       )}
 
       {!loading && error && (
         <InlineAlert
           tone="error"
-          title="Could not update offer"
+          title={ui("Could not update offer")}
           action={
             id ? (
               <Button variant="secondary" onClick={() => void refreshView()}>
-                Retry
+                {ui("Retry")}
               </Button>
             ) : undefined
           }
         >
-          {error}
+          {ui(error)}
         </InlineAlert>
       )}
 
@@ -225,7 +226,7 @@ function Negotiation({ id }: {id: string}) {
             refresh:refreshView}} />}
           {/* Chronological revision list */}
           <Card className="space-y-4">
-            <h2 className="text-lg font-semibold text-ink">Negotiation history</h2>
+            <h2 className="text-lg font-semibold text-ink">{ui("Negotiation history")}</h2>
             <ol className="space-y-3">
               {history.revisions.map((rev, index) => {
                 const isMine = user?.businessId === rev.createdByBusinessId;
@@ -242,13 +243,13 @@ function Negotiation({ id }: {id: string}) {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-ink">
-                          Revision {index + 1} · {rev.createdByBusinessName}
+                          {ui("Revision")} {index + 1} · {rev.createdByBusinessName}
                         </span>
                         <span className="text-xs text-secondary">
-                          ({isMine ? 'You' : 'Counterparty'} — {rev.createdByName})
+                          ({isMine ? ui('You') : ui('Counterparty')} — {rev.createdByName})
                         </span>
                       </div>
-                      <StatusBadge label={rev.status} tone={statusTone[rev.status]} />
+                      <StatusBadge label={ui(rev.status)} tone={statusTone[rev.status]} />
                     </div>
 
                     <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2 text-sm">
@@ -256,23 +257,23 @@ function Negotiation({ id }: {id: string}) {
                         <strong className="font-semibold">
                           {formatQuantity(rev.quantity, rev.listingUnit)}
                         </strong>{' '}
-                        at{' '}
+                        {ui("at")}{' '}
                         <strong className="font-semibold text-forest">
-                          {formatInr(rev.pricePerUnit)} / {rev.listingUnit}
+                          {formatInr(rev.pricePerUnit)} / {ui(rev.listingUnit)}
                         </strong>{' '}
                         <span className="text-secondary">
-                          (Total {formatInr(rev.totalValue)})
+                          {ui("(Total")} {formatInr(rev.totalValue)})
                         </span>
                       </p>
                       <span className="text-xs text-secondary">
-                        Revision created {formatDateTime(rev.createdAt)}
+                        {ui("Revision created")} {formatDateTime(rev.createdAt)}
                       </span>
                     </div>
 
                     <ReadingControls source={{kind:'OFFER',id:rev.id,version:rev.createdAt+'|'+rev.status}} />
                     {rev.dealId && (
                       <div className="mt-3">
-                        <ActionLink to={`/deals/${rev.dealId}`} variant="secondary">Open deal</ActionLink>
+                        <ActionLink to={`/deals/${rev.dealId}`} variant="secondary">{ui("Open deal")}</ActionLink>
                       </div>
                     )}
                   </li>
@@ -285,27 +286,27 @@ function Negotiation({ id }: {id: string}) {
           {(latest.status === 'PENDING' || showCounterForm) && (
             <Card className="space-y-4">
               <h2 className="text-lg font-semibold text-ink">
-                {canRespond ? 'Respond to latest terms' : 'Offer status'}
+                {canRespond ? ui('Respond to latest terms') : ui('Offer status')}
               </h2>
               <DateRange start={latest.availableFrom} end={latest.availableUntil} />
               {latest.requirementId && <DateRange demand start={latest.requiredFrom} end={latest.requiredBy} />}
-              {latest.canCounter && <p className="text-sm text-secondary">Review the current dates (Asia/Kolkata) before responding.</p>}
+              {latest.canCounter && <p className="text-sm text-secondary">{ui("Review the current dates (Asia/Kolkata) before responding.")}</p>}
               {showCounterForm && latest.canCounter && !enabledCounter && !error &&
-                <Button variant="secondary" onClick={() => setCounterId(latest.reviewToken)}>Use reviewed dates and keep my counter</Button>}
-              <p>Available: {formatQuantity(latest.availableQuantity, latest.listingUnit)}</p>
-              {latest.reason && <InlineAlert tone="warning">{latest.reason}</InlineAlert>}
+                <Button variant="secondary" onClick={() => setCounterId(latest.reviewToken)}>{ui("Use reviewed dates and keep my counter")}</Button>}
+              <p>{ui("Available:")} {formatQuantity(latest.availableQuantity, latest.listingUnit)}</p>
+              {latest.reason && <InlineAlert tone="warning">{ui(latest.reason)}</InlineAlert>}
               {!showCounterForm && !error && (
                 <div className="flex flex-wrap gap-2">
-                  {latest.canAccept && <Button disabled={actionLoading} onClick={() => setConfirmation({action:'accept',snapshot:JSON.stringify(latest)})}>Accept offer</Button>}
-                  {latest.canCounter && <Button disabled={actionLoading} variant="secondary" onClick={() => setCounterId(latest.reviewToken)}>Counteroffer</Button>}
-                  {latest.canReject && <Button disabled={actionLoading} variant="danger" onClick={() => setConfirmation({action:'reject',snapshot:JSON.stringify(latest)})}>Reject</Button>}
-                  {latest.canWithdraw && <Button disabled={actionLoading} variant="secondary" onClick={() => setConfirmation({action:'withdraw',snapshot:JSON.stringify(latest)})}>Withdraw offer</Button>}
+                  {latest.canAccept && <Button disabled={actionLoading} onClick={() => setConfirmation({action:'accept',snapshot:JSON.stringify(latest)})}>{ui("Accept offer")}</Button>}
+                  {latest.canCounter && <Button disabled={actionLoading} variant="secondary" onClick={() => setCounterId(latest.reviewToken)}>{ui("Counteroffer")}</Button>}
+                  {latest.canReject && <Button disabled={actionLoading} variant="danger" onClick={() => setConfirmation({action:'reject',snapshot:JSON.stringify(latest)})}>{ui("Reject")}</Button>}
+                  {latest.canWithdraw && <Button disabled={actionLoading} variant="secondary" onClick={() => setConfirmation({action:'withdraw',snapshot:JSON.stringify(latest)})}>{ui("Withdraw offer")}</Button>}
                 </div>
               )}
 
               {showCounterForm && (
                 <div className="border-t border-border-subtle pt-4">
-                  <h3 className="mb-3 text-sm font-semibold text-ink">Propose counteroffer terms</h3>
+                  <h3 className="mb-3 text-sm font-semibold text-ink">{ui("Propose counteroffer terms")}</h3>
                   <OfferTermsForm
                     assistant={{source:{offerId:latest.id},version:previewVersion,
                       canCheckBudget:Boolean(history.requirementId && user?.businessId===history.buyerBusinessId),refresh:refreshView}}
@@ -336,24 +337,24 @@ function Negotiation({ id }: {id: string}) {
         open={Boolean(pendingAction)}
         title={
           pendingAction === 'accept'
-            ? 'Accept offer and create deal'
+            ? ui('Accept offer and create deal')
             : pendingAction === 'reject'
-              ? 'Reject offer'
-              : 'Withdraw offer'
+              ? ui('Reject offer')
+              : ui('Withdraw offer')
         }
         description={
           pendingAction === 'accept' && latest
-            ? `Accept ${formatQuantity(latest.quantity, latest.listingUnit)} at ${formatInr(latest.pricePerUnit)} / ${latest.listingUnit} (Total ${formatInr(latest.totalValue)})? This reserves the stock and creates a confirmed deal.`
+            ? ui("Accept ") + formatQuantity(latest.quantity, latest.listingUnit) + ui(" at ") + formatInr(latest.pricePerUnit) + " / " + ui(latest.listingUnit) + ui(" (Total ") + formatInr(latest.totalValue) + ui(")? This reserves the stock and creates a confirmed deal.")
             : pendingAction === 'reject'
-              ? 'Reject this pending offer? This negotiation thread cannot be reopened.'
-              : 'Withdraw your pending offer?'
+              ? ui('Reject this pending offer? This negotiation thread cannot be reopened.')
+              : ui('Withdraw your pending offer?')
         }
         confirmLabel={
           pendingAction === 'accept'
-            ? 'Accept & reserve'
+            ? ui('Accept & reserve')
             : pendingAction === 'reject'
-              ? 'Reject offer'
-              : 'Withdraw'
+              ? ui('Reject offer')
+              : ui('Withdraw')
         }
         destructive={pendingAction === 'reject'}
         isLoading={actionLoading}

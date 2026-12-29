@@ -1,3 +1,5 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { useToast } from '../context/ToastContext';
 import { ReadingPreference } from '../context/ReadingContext';
 import { useDraftGuard } from '../services/viewLifecycle';
 import { obsolete } from '../services/readQueue';
@@ -12,6 +14,8 @@ import { updateCurrentUser } from '../services/userService';
 import type { BusinessResponse } from '../types/auth';
 
 export function ProfilePage() {
+  useLanguage();
+  const notify = useToast();
   const { user, setUser, features } = useAuth();
 
   // User profile form state
@@ -19,7 +23,6 @@ export function ProfilePage() {
   const [userSaving, setUserSaving] = useState(false);
   const [userError, setUserError] = useState<string | null>(null);
   const [userFieldErrors, setUserFieldErrors] = useState<Record<string, string>>({});
-  const [userSuccess, setUserSuccess] = useState<string | null>(null);
 
   // Business profile form state
   const [business, setBusiness] = useState<BusinessResponse | null>(null);
@@ -37,7 +40,6 @@ export function ProfilePage() {
   const [businessSaving, setBusinessSaving] = useState(false);
   const [businessError, setBusinessError] = useState<string | null>(null);
   const [businessFieldErrors, setBusinessFieldErrors] = useState<Record<string, string>>({});
-  const [businessSuccess, setBusinessSuccess] = useState<string | null>(null);
 
   const [originalName, setOriginalName] = useState<string | null>(null);
   const editingName = originalName !== null;
@@ -81,7 +83,6 @@ export function ProfilePage() {
   const handleSaveUser = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (nameChanged) return;
-    setUserSuccess(null);
     setUserError(null);
     setUserFieldErrors({});
     if (!userName.trim()) {
@@ -94,7 +95,7 @@ export function ProfilePage() {
       const updated = await updateCurrentUser({ name: userName.trim() });
       setOriginalName(null);
       setUser(updated);
-      setUserSuccess('Your profile has been updated.');
+      notify('profileUpdated');
     } catch (err) {
       setUserFieldErrors(extractFieldErrors(err));
       setUserError(extractErrorMessage(err));
@@ -107,7 +108,6 @@ export function ProfilePage() {
     event.preventDefault();
     if (!user?.businessId) return;
     if (review) return;
-    setBusinessSuccess(null);
     setBusinessError(null);
     setBusinessFieldErrors({});
 
@@ -146,7 +146,7 @@ export function ProfilePage() {
       setReview(false);
       setBusiness(updated);
       setUser({ ...user, businessName: updated.name });
-      setBusinessSuccess('Business details have been updated.');
+      notify('businessUpdated');
     } catch (err) {
       setBusinessFieldErrors(extractFieldErrors(err));
       setBusinessError(extractErrorMessage(err));
@@ -158,37 +158,36 @@ export function ProfilePage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Profile"
-        description="Manage your account details and company profile."
+        title={ui("Profile")}
+        description={ui("Manage your account details and company profile.")}
       />
 
       {import.meta.env.DEV && location.search==='?diagnostics' && <Card>
-        <h2 className="text-lg font-semibold text-ink">Local update settings</h2>
+        <h2 className="text-lg font-semibold text-ink">{ui("Local update settings")}</h2>
         <p className="mt-2 text-sm text-secondary">
-          Live updates {features.live?'enabled':'off'} · Date rules {features.enforced?'enforced':'off'} · Calendar filters and alerts {features.calendar?'enabled':'off'}
+          {ui("Live updates")} {features.live?ui('enabled'):ui('off')} {ui("· Date rules")} {features.enforced?ui('enforced'):ui('off')} {ui("· Calendar filters")} {features.calendar?ui('enabled'):ui('off')}
         </p>
         {features.mismatch && <p role="status" className="mt-2 text-sm text-ink">
-          Local settings differ. Enable both live and calendar evaluation on the API and in Vite, then restart both and sign in again.
+          {ui("Local settings differ. Enable both live and calendar evaluation on the API and in Vite, then restart both and sign in again.")}
         </p>}
       </Card>}
       <ReadingPreference />
       {/* User profile card */}
       <Card>
-        <h2 className="text-lg font-semibold text-ink">Your account</h2>
-        <p className="mt-1 text-sm text-secondary">Update the name shown on your activity.</p>
+        <h2 className="text-lg font-semibold text-ink">{ui("Your account")}</h2>
+        <p className="mt-1 text-sm text-secondary">{ui("Update the name shown on your activity.")}</p>
 
         <div className="mt-4 space-y-4">
-          {userSuccess && <InlineAlert tone="success">{userSuccess}</InlineAlert>}
           {nameChanged && <InlineAlert tone="warning">
-            Your profile name changed to {user?.name}. Your entry is preserved.
-            <Button variant="secondary" onClick={() => setOriginalName(user?.name ?? null)}>Review my name</Button>
-            <Button variant="secondary" onClick={() => setOriginalName(null)}>Use saved name</Button>
+            {ui("Your profile name changed to")} {user?.name}{ui(". Your entry is preserved.")}
+            <Button variant="secondary" onClick={() => setOriginalName(user?.name ?? null)}>{ui("Review my name")}</Button>
+            <Button variant="secondary" onClick={() => setOriginalName(null)}>{ui("Use saved name")}</Button>
           </InlineAlert>}
-          {userError && <InlineAlert tone="error">{userError}</InlineAlert>}
+          {userError && <InlineAlert tone="error">{ui(userError)}</InlineAlert>}
 
           <form onSubmit={handleSaveUser} noValidate className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FormField id="profile-name" label="Full name" required error={userFieldErrors.name}>
+              <FormField id="profile-name" label={ui("Full name")} required error={userFieldErrors.name}>
                 <input
                   id="profile-name"
                   disabled={userSaving}
@@ -200,7 +199,7 @@ export function ProfilePage() {
                 />
               </FormField>
 
-              <FormField id="profile-email" label="Work email" hint="Email cannot be changed here.">
+              <FormField id="profile-email" label={ui("Work email")} hint={ui("Email cannot be changed here.")}>
                 <input
                   id="profile-email"
                   type="email"
@@ -213,7 +212,7 @@ export function ProfilePage() {
 
             <div className="flex justify-end">
               <Button type="submit" isLoading={userSaving}>
-                Save account
+                {ui("Save account")}
               </Button>
             </div>
           </form>
@@ -222,47 +221,46 @@ export function ProfilePage() {
 
       {/* Business profile card */}
       <Card>
-        <h2 className="text-lg font-semibold text-ink">Business profile</h2>
+        <h2 className="text-lg font-semibold text-ink">{ui("Business profile")}</h2>
         <p className="mt-1 text-sm text-secondary">
-          Keep your company address and optional coordinates accurate for buyers and suppliers.
+          {ui("Keep your company address and optional coordinates accurate for buyers and suppliers.")}
         </p>
 
         <div className="mt-4 space-y-4">
           {businessLoading && (
             <div role="status" className="flex items-center gap-2 py-4 text-sm text-secondary">
               <Loader2 className="h-4 w-4 animate-spin text-forest" aria-hidden="true" />
-              <span>Loading business details…</span>
+              <span>{ui("Loading business details…")}</span>
             </div>
           )}
 
           {!businessLoading && businessLoadError && (
             <InlineAlert
               tone="error"
-              title="Could not load business profile"
+              title={ui("Could not load business profile")}
               action={
                 <Button variant="secondary" onClick={() => void refreshBusiness()}>
-                  Retry
+                  {ui("Retry")}
                 </Button>
               }
             >
-              {businessLoadError}
+              {ui(businessLoadError)}
             </InlineAlert>
           )}
 
           {!businessLoading && business && (
             <>
-              {businessSuccess && <InlineAlert tone="success">{businessSuccess}</InlineAlert>}
-              {businessError && <InlineAlert tone="error">{businessError}</InlineAlert>}
+              {businessError && <InlineAlert tone="error">{ui(businessError)}</InlineAlert>}
 
               {review && <InlineAlert tone="warning">
-              Business details changed. Your entries are preserved. Current business is {business?.name} in {business?.city}.
-              <Button variant="secondary" onClick={() => setReview(false)}>Review my entries</Button>
+              {ui("Business details changed. Your entries are preserved. Current business is")} {business?.name} {ui("in")} {business?.city}.
+              <Button variant="secondary" onClick={() => setReview(false)}>{ui("Review my entries")}</Button>
             </InlineAlert>}
             <form onChange={() => setEditingBusiness(true)} onSubmit={handleSaveBusiness} noValidate className="space-y-4">
               <fieldset disabled={businessSaving} className="min-w-0 space-y-4">
                 <FormField
                   id="biz-name"
-                  label="Business name"
+                  label={ui("Business name")}
                   required
                   error={businessFieldErrors.name}
                 >
@@ -280,7 +278,7 @@ export function ProfilePage() {
 
                 <FormField
                   id="biz-address"
-                  label="Address"
+                  label={ui("Address")}
                   required
                   error={businessFieldErrors.address}
                 >
@@ -299,7 +297,7 @@ export function ProfilePage() {
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <FormField
                     id="biz-city"
-                    label="City"
+                    label={ui("City")}
                     required
                     error={businessFieldErrors.city}
                   >
@@ -316,7 +314,7 @@ export function ProfilePage() {
                   </FormField>
                   <FormField
                     id="biz-state"
-                    label="State"
+                    label={ui("State")}
                     required
                     error={businessFieldErrors.state}
                   >
@@ -333,7 +331,7 @@ export function ProfilePage() {
                   </FormField>
                   <FormField
                     id="biz-postal"
-                    label="Postal code"
+                    label={ui("Postal code")}
                     required
                     error={businessFieldErrors.postalCode}
                   >
@@ -353,8 +351,8 @@ export function ProfilePage() {
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <FormField
                     id="biz-lat"
-                    label="Latitude"
-                    hint="Optional, e.g. 18.520430"
+                    label={ui("Latitude")}
+                    hint={ui("Optional, e.g. 18.520430")}
                     error={businessFieldErrors.latitude}
                   >
                     <input
@@ -371,8 +369,8 @@ export function ProfilePage() {
                   </FormField>
                   <FormField
                     id="biz-lon"
-                    label="Longitude"
-                    hint="Optional, e.g. 73.856743"
+                    label={ui("Longitude")}
+                    hint={ui("Optional, e.g. 73.856743")}
                     error={businessFieldErrors.longitude}
                   >
                     <input
@@ -391,7 +389,7 @@ export function ProfilePage() {
 
                 <div className="flex justify-end">
                   <Button type="submit" isLoading={businessSaving}>
-                    Save business
+                    {ui("Save business")}
                   </Button>
                 </div>
               </fieldset>

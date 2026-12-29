@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Package } from 'lucide-react';
+import type { MaterialCategory } from '../types/api';
+import { GlassWater, Hammer, Recycle, Cpu, TreePine, Shirt, Box, Disc3, Leaf, Blocks, Package } from 'lucide-react';
 import { fetchListingImageBlob } from '../services/listingService';
 
+const symbols = {
+  GLASS:GlassWater, METAL:Hammer, PLASTIC:Recycle, PAPER:Box, TEXTILE:Shirt,
+  E_WASTE:Cpu, WOOD:TreePine, RUBBER:Disc3, ORGANIC_WASTE:Leaf, CONSTRUCTION_WASTE:Blocks, OTHER:Package,
+} satisfies Record<MaterialCategory,typeof Package>;
+
 export interface ListingImageProps {
+  category?: MaterialCategory;
   listingId: string;
   hasImage: boolean;
   alt: string;
@@ -12,6 +19,7 @@ export interface ListingImageProps {
 
 export function ListingImage({
   listingId,
+  category,
   hasImage,
   alt,
   version,
@@ -48,12 +56,13 @@ export function ListingImage({
   }, [listingId, hasImage, version]);
 
   if (!src) {
+    const Symbol = category ? symbols[category] : Package;
     return (
       <div
         className={`flex aspect-[16/10] w-full items-center justify-center bg-canvas text-secondary/60 ${className}`}
         aria-label={`${alt} placeholder`}
       >
-        <Package className="h-8 w-8" aria-hidden="true" />
+        <Symbol className="h-8 w-8" aria-hidden="true" />
       </div>
     );
   }

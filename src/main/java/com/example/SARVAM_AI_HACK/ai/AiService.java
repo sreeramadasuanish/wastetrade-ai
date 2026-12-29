@@ -55,7 +55,8 @@ public class AiService {
     private final MatchingService matchingService;
     private final ObjectMapper objectMapper;
 
-    public TranscriptResponse transcribe(MultipartFile audio, String languageCode) {
+    record Clip(byte[] bytes, String filename, String language) {}
+    static Clip clip(MultipartFile audio, String languageCode) {
         if (audio == null || audio.isEmpty()) {
             throw new BadRequestException("Please record or choose an audio file.");
         }
@@ -81,7 +82,12 @@ public class AiService {
             throw new BadRequestException("Could not read the uploaded audio file.");
         }
 
-        SarvamClient.SttResult result = sarvamClient.transcribe(bytes, "recording."+extension, lang);
+        return new Clip(bytes, "recording."+extension, lang);
+    }
+
+    public TranscriptResponse transcribe(MultipartFile audio, String languageCode) {
+        var clip = clip(audio,languageCode);
+        SarvamClient.SttResult result = sarvamClient.transcribe(clip.bytes(),clip.filename(),clip.language());
         List<String> warnings = new ArrayList<>();
         if (result.transcript().isBlank()) {
             warnings.add("No speech was detected in the recording. Please try again or type manually.");
@@ -121,7 +127,7 @@ public class AiService {
         String systemPrompt = """
                 You extract structured industrial waste trading draft fields from user text.
                 Return ONLY a valid JSON object (no markdown fences, no commentary) with these keys:
-                category: one of METAL, PLASTIC, TEXTILE, PAPER or null
+                category: one of %s or null. Use PAPER for cardboard. Use OTHER only for a known unlisted type.
                 material: short material name (max 100 chars) or null
                 unit: one of KG, TONNE, PIECE or null
                 quantity: positive decimal number string or null
@@ -134,7 +140,7 @@ public class AiService {
                 Rules:
                 - If target type is REQUIREMENT and user gives a single price per unit, set maxPrice to that value and leave minPrice null.
                 - Leave any unknown or ambiguous field as null. Do not invent values.
-                """;
+                """.formatted(MaterialCategory.CODES);
 
         String userPrompt = "Target type: " + targetType + "\nUser input:\n" + input.text().trim();
         String rawContent = sarvamClient.completeChat(systemPrompt, userPrompt, DRAFT_MAX_TOKENS);

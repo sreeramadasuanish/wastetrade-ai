@@ -89,6 +89,14 @@ export async function verify({browser,ui,call,listing,tokens,publish,sql,passwor
     return;
   }
   setTime('2028-02-28T10:00:00Z');
+  await group('boundary',async()=>{
+    setTime('2028-02-28T18:29:59.999Z');
+    const p=await open('buyer','/marketplace');
+    await p.locator('main').waitFor();
+    await p.waitForTimeout(1200);
+    assert.equal(p.calls.filter(x=>x==='/api/v1/live/calendar').length,1);
+    setTime('2028-02-28T10:00:00Z');
+  });
   await group('access',async()=>{
     const p=await open(null,'/login',768,640);
     await p.fill('#login-email','supplier@example.org');
@@ -102,10 +110,11 @@ export async function verify({browser,ui,call,listing,tokens,publish,sql,passwor
     assert.ok(await menu.evaluate(e=>e===document.activeElement));
     await menu.click();
     await link(drawer,'Profile').click();
-    await p.getByLabel('Preferred language').waitFor();
+    await p.waitForURL('**/profile');
+    await p.getByLabel('Interface language').waitFor();
     assert.equal(await p.getByText('Local update settings').count(),0);
     await p.goto(ui+'/profile?diagnostics');
-    await p.getByText(/Live updates enabled · Date rules enforced · Calendar filters and alerts enabled/).waitFor();
+    await p.getByText(/Live updates enabled · Date rules enforced · Calendar filters enabled/).waitFor();
     assert.ok(p.calls.includes('/api/v1/live'));
     await fit(p);
     await p.setViewportSize({width:1280,height:620});
@@ -125,9 +134,26 @@ export async function verify({browser,ui,call,listing,tokens,publish,sql,passwor
     await button(p,'Apply filters').click();
     await p.waitForURL(u=>u.searchParams.get('view')==='upcoming'&&u.searchParams.has('windowFrom'));
     await fit(p);
-    assert.ok(p.calls.includes('/api/v1/live/calendar'));
+    assert.ok(!p.calls.includes('/api/v1/live/calendar'));
   });
 
+  await group('session',async()=>{
+    const member=await call('member','users/me');
+    for(const polling of [false,true]){
+      const p=await open(polling?'supplier':'member','/requirements/new',1280,760,polling);
+      await p.fill('#req-material','Keep my edit');
+      const name=polling?'Supplier refreshed via polling':'Supplier refreshed via stream';
+      await call('supplier','businesses/'+member.businessId,{name,address:'1 Test Road',city:'Mumbai',state:'MH',postalCode:'400001'},200,'PUT');
+      await p.locator('header a[href="/profile"]').getByText(name,{exact:true}).waitFor();
+      assert.equal(await p.inputValue('#req-material'),'Keep my edit');
+      assert.equal(p.calls.includes('/api/v1/live/calendar'),false);
+      assert.equal(await p.evaluate(()=>performance.getEntriesByType('navigation').length),1);
+      await link(p,'Back to requirements').click();
+      await button(p,'Discard & leave').click();
+      await p.waitForURL('**/requirements');
+      await p.close();
+    }
+  });
   for(const polling of [false,true])await group(polling?'poll':'sse',async()=>{
     const name=polling?'Tin wire':'Copper wire';
     const stock=await publish('supplier','listings',{...listing(name),description:'Initial notes'});
@@ -268,11 +294,14 @@ export async function verify({browser,ui,call,listing,tokens,publish,sql,passwor
     await keys(p,filters);
     const admin=await open('admin','/admin',1280,540);
     await admin.getByRole('tab',{name:/users/i}).press('ArrowRight');
+    // Earlier admin scenarios may already have removed a different listing.
+    const removed=()=>sql("select id from listings where status='REMOVED' order by id");
+    const beforeCancel=removed();
     const remove=button(admin,'Remove').first();
     await remove.click();
     await keys(admin,dialog(admin,'Remove listing from discovery'));
     assert.ok(await remove.evaluate(el=>el===document.activeElement));
-    assert.equal(sql("select count(*) from listings where status='REMOVED'"),'0');
+    assert.equal(removed(),beforeCancel);
     await p.goto(ui+'/offers');
     await p.getByRole('tab',{name:'All',exact:true}).press('End');
     await p.waitForURL(u=>u.searchParams.get('direction')==='sent');
@@ -290,7 +319,14 @@ export async function verify({browser,ui,call,listing,tokens,publish,sql,passwor
       setTime(day+'T10:00:00Z');
       await Promise.all([market,p].map(page=>page.evaluate(()=>window.dispatchEvent(new Event('focus')))));
     };
-    await change('2028-02-29');
+    setTime('2028-02-28T18:29:57Z');
+    const sync=market.waitForResponse(r=>r.headers()['x-market-clock']?.split('|')[1]==='2028-02-28');
+    await market.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await sync;
+    const probe=market.waitForResponse(r=>r.url().endsWith('/live/calendar?clockOnly=true')&&r.request().method()==='GET');
+    setTime('2028-02-29T10:00:00Z');
+    assert.equal((await probe).status(),204);
+    assert.equal(await market.locator('aside[aria-label="Market updates"]').count(),0);
     await url(market,'/listings/'+item.id).waitFor();
     await fit(market);
     await button(market,'View notes').click();

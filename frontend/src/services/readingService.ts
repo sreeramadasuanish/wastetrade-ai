@@ -17,12 +17,12 @@ export interface Translation {
   translatedText: string;
 }
 
-export interface Capabilities { descriptions: boolean; speech: boolean; search?: boolean; insights?: boolean; check?: boolean; documents?: boolean; negotiation?: boolean; chat?: boolean; voice?: boolean }
+export interface Capabilities { descriptions: boolean; speech: boolean; search?: boolean; insights?: boolean; check?: boolean; documents?: boolean; negotiation?: boolean; chat?: boolean; dictate?: boolean; voice?: boolean }
 
 export const capabilityLabels = {
   descriptions: 'Note translation', speech: 'Text to speech', search: 'AI marketplace search',
   insights: 'Dashboard insights', check: 'Consistency checks', documents: 'PDF import',
-  negotiation: 'Negotiation assistant', chat: 'Text assistant', voice: 'Voice assistant',
+  negotiation: 'Negotiation assistant', chat: 'Text assistant', voice: 'Voice assistant', dictate: 'Smart dictation',
 } satisfies Record<keyof Capabilities, string>;
 
 export async function capabilities(signal: AbortSignal) {

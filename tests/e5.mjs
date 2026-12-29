@@ -152,7 +152,7 @@ export async function verify({browser,ui,call,listing,tokens,sql,publish,invento
   await call('buyer','offers/'+proposals[0].id+'/withdraw',{});
   await page.waitForURL(url=>url.pathname==='/offers'&&!url.searchParams.has('page'));
   await button('All history').click();
-  await page.getByText('Filter and sort').click();
+  await button('Filters').click();
   await page.locator('select[name=status]').selectOption('WITHDRAWN');
   await page.locator('input[name=material]').fill('Zinc');
   await button('Apply filters').click();

@@ -1,6 +1,6 @@
 export type UserRole = 'USER' | 'ADMIN';
 export type UserStatus = 'ACTIVE' | 'DISABLED';
-export type MaterialCategory = 'METAL' | 'PLASTIC' | 'TEXTILE' | 'PAPER';
+export type MaterialCategory = keyof typeof import('../utils/categories').categoryNames;
 export type MaterialUnit = 'KG' | 'TONNE' | 'PIECE';
 export type QualityGrade = 'A' | 'B' | 'C';
 export type ListingStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'CLOSED' | 'REMOVED';

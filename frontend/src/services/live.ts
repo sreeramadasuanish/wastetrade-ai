@@ -46,7 +46,7 @@ export const trade = (h: Hint) => ['OFFER_ACCEPTED', 'DEAL_CHANGED'].includes(h.
 
 export function startLive(user: UserResponse, calendarEnabled: boolean, expired: () => void, stale: (value: boolean) => void, ready: () => void) {
   const token = getStoredToken();
-  if (!import.meta.env.DEV || !token) return;
+  if (!token) return;
   let stopped = false, failures = 0, gap = false;
   let stream: AbortController | undefined;
   let retry: number | undefined, poll: number | undefined;
@@ -54,13 +54,11 @@ export function startLive(user: UserResponse, calendarEnabled: boolean, expired:
   function reconcile(scheduled=false) {
     notify(undefined,scheduled);
   }
-  const calendar = calendarEnabled ? startCalendar(user, valid, () => {
+  const calendar = calendarEnabled ? startCalendar(valid, () => {
     notify({version:1,type:'MARKET_DAY',ids:{},occurredAt:new Date().toISOString()});
   }) : undefined;
-  const stopCalendar = calendar && observe(calendar.refresh);
   function fallback() {
     if (!valid() || document.hidden || !gap) return;
-    calendar?.fallback(true);
     reconcile(true);
     // Matches can require selector, selected demand and ranked results (three REST reads).
     // Other views have at most two scheduled reads. Respect the per-session read budget.
@@ -108,9 +106,7 @@ export function startLive(user: UserResponse, calendarEnabled: boolean, expired:
             failures = 0;
             ready();
             stale(false);
-            calendar?.fallback(false);
             if (gap) reconcile();
-            else calendar?.refresh();
             gap = false;
           } else if (event.startsWith('data:')) {
             const hint: Hint = JSON.parse(event.slice(5));
@@ -153,7 +149,6 @@ export function startLive(user: UserResponse, calendarEnabled: boolean, expired:
   retry = window.setTimeout(connect, 0);
   return () => {
     stopped = true;
-    stopCalendar?.();
     calendar?.stop();
     pause();
     document.removeEventListener('visibilitychange', resume);

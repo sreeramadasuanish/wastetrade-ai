@@ -140,7 +140,7 @@ export async function verify({browser,ui,call,listing,tokens,publish,offer,inven
       const late=hold();
       await btn(p,'Interpret search').click();
       const release=await late();
-      await btn(p,'Paper').click();release();
+      await p.getByLabel('Filter by material category').selectOption('PAPER');release();
       await p.waitForURL(url=>url.searchParams.get('category')==='PAPER');
       await wait(300);assert.equal(await btn(p,'Apply suggested filters').count(),0);
       const cancel=hold();
@@ -148,7 +148,7 @@ export async function verify({browser,ui,call,listing,tokens,publish,offer,inven
       const finish=await cancel();await btn(p,'Cancel').click();finish();
       reply=403;
       await btn(p,'Interpret search').click();await btn(p,'Retry interpretation').waitFor();
-      await btn(p,'Metal').click();
+      await p.getByLabel('Filter by material category').selectOption('METAL');
       await p.getByText(new RegExp('of '+size+' available listings')).waitFor();
       const noPaid=calls.length;
       const extra=await stock();

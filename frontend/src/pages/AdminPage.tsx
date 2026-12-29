@@ -1,3 +1,6 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { categoryName } from '../utils/categories';
+import { useToast } from '../context/ToastContext';
 import { switchTab, trapTab, useModal } from '../components/keyboard';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead, market } from '../services/live';
@@ -41,6 +44,8 @@ const listingTone: Record<ListingStatus, BadgeTone> = {
 };
 
 export function AdminPage() {
+  useLanguage();
+  const notify = useToast();
   const { user: currentUser } = useAuth();
   const [tab, setTab] = useState<AdminTab>('users');
 
@@ -57,7 +62,6 @@ export function AdminPage() {
   const [listingsLoading, setListingsLoading] = useState(false);
   const [listingsError, setListingsError] = useState<string | null>(null);
 
-  const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -122,7 +126,6 @@ export function AdminPage() {
     if (!pendingUser) return;
     setBusyId(pendingUser.user.id);
     setActionError(null);
-    setFeedback(null);
     try {
       const updated = await updateAdminUserStatus(pendingUser.user.id, pendingUser.nextStatus);
       setUsersData((prev) =>
@@ -130,9 +133,7 @@ export function AdminPage() {
           ? { ...prev, items: prev.items.map((u) => (u.id === updated.id ? updated : u)) }
           : prev
       );
-      setFeedback(
-        `Account ${updated.email} is now ${updated.status === 'ACTIVE' ? 'active' : 'disabled'}.`
-      );
+      notify(updated.status === 'ACTIVE' ? 'accountEnabled' : 'accountDisabled', updated.id);
       setPendingUser(null);
       void refreshStats();
     } catch (err) {
@@ -153,7 +154,6 @@ export function AdminPage() {
     setRemovalReasonError(null);
     setBusyId(removalTarget.id);
     setActionError(null);
-    setFeedback(null);
     try {
       const updated = await removeAdminListing(removalTarget.id, removalReason.trim());
       setListingsData((prev) =>
@@ -161,7 +161,7 @@ export function AdminPage() {
           ? { ...prev, items: prev.items.map((l) => (l.id === updated.id ? updated : l)) }
           : prev
       );
-      setFeedback(`Listing "${updated.material}" removed from marketplace discovery.`);
+      notify('listingRemoved', updated.id);
       setRemovalTarget(null);
       setRemovalReason('');
       void refreshStats();
@@ -175,23 +175,22 @@ export function AdminPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Administration"
-        description="Manage user accounts, review listings, and monitor platform activity."
+        title={ui("Administration")}
+        description={ui("Manage user accounts, review listings, and monitor platform activity.")}
       />
 
-      {feedback && <InlineAlert tone="success">{feedback}</InlineAlert>}
-      {actionError && <InlineAlert tone="error">{actionError}</InlineAlert>}
+      {actionError && <InlineAlert tone="error">{ui(actionError)}</InlineAlert>}
       {statsError && (
         <InlineAlert
           tone="error"
-          title="Could not load platform summary"
+          title={ui("Could not load platform summary")}
           action={
             <Button variant="secondary" onClick={() => void refreshStats()}>
-              Retry
+              {ui("Retry")}
             </Button>
           }
         >
-          {statsError}
+          {ui(statsError)}
         </InlineAlert>
       )}
 
@@ -200,52 +199,52 @@ export function AdminPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Card>
             <div className="flex items-center justify-between text-sm text-secondary">
-              <span>Users</span>
+              <span>{ui("Users")}</span>
               <Users className="h-4 w-4 text-emerald" aria-hidden="true" />
             </div>
             <p className="mt-2 text-2xl font-semibold text-ink">{stats.totalUsers}</p>
             <p className="mt-1 text-xs text-secondary">
-              {stats.activeUsers} active · {stats.disabledUsers} disabled
+              {stats.activeUsers} {ui("active ·")} {stats.disabledUsers} {ui("disabled")}
             </p>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between text-sm text-secondary">
-              <span>Businesses</span>
+              <span>{ui("Businesses")}</span>
               <Building2 className="h-4 w-4 text-emerald" aria-hidden="true" />
             </div>
             <p className="mt-2 text-2xl font-semibold text-ink">{stats.totalBusinesses}</p>
             <p className="mt-1 text-xs text-secondary">
-              {stats.activeRequirements} active requirements
+              {stats.activeRequirements} {ui("active requirements")}
             </p>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between text-sm text-secondary">
-              <span>Listings</span>
+              <span>{ui("Listings")}</span>
               <Package className="h-4 w-4 text-emerald" aria-hidden="true" />
             </div>
             <p className="mt-2 text-2xl font-semibold text-ink">{stats.totalListings}</p>
             <p className="mt-1 text-xs text-secondary">
-              {stats.activeListings} active · {stats.removedListings} removed
+              {stats.activeListings} {ui("active ·")} {stats.removedListings} {ui("removed")}
             </p>
           </Card>
 
           <Card>
             <div className="flex items-center justify-between text-sm text-secondary">
-              <span>Deals</span>
+              <span>{ui("Deals")}</span>
               <ShieldAlert className="h-4 w-4 text-emerald" aria-hidden="true" />
             </div>
             <p className="mt-2 text-2xl font-semibold text-ink">{stats.confirmedDeals}</p>
             <p className="mt-1 text-xs text-secondary">
-              {stats.completedDeals} completed
+              {stats.completedDeals} {ui("completed")}
             </p>
           </Card>
         </div>
       )}
 
       {/* Tabs */}
-      <div role="tablist" onKeyDown={switchTab} aria-label="Administration sections" className="flex flex-wrap gap-2">
+      <div role="tablist" onKeyDown={switchTab} aria-label={ui("Administration sections")} className="flex flex-wrap gap-2">
         {(['users', 'listings'] as AdminTab[]).map((key) => {
           const selected = tab === key;
           return (
@@ -275,21 +274,21 @@ export function AdminPage() {
               tone="error"
               action={
                 <Button variant="secondary" onClick={() => void refreshUsers()}>
-                  Retry
+                  {ui("Retry")}
                 </Button>
               }
             >
-              {usersError}
+              {ui(usersError)}
             </InlineAlert>
           )}
           {usersLoading && (
             <div role="status" className="flex items-center gap-2 py-8 text-sm text-secondary">
               <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-              <span>Loading users…</span>
+              <span>{ui("Loading users…")}</span>
             </div>
           )}
           {!usersLoading && usersData && usersData.items.length === 0 && (
-            <p className="py-6 text-sm text-secondary">No user accounts are present.</p>
+            <p className="py-6 text-sm text-secondary">{ui("No user accounts are present.")}</p>
           )}
           {!usersLoading && usersData && usersData.items.length > 0 && (
             <>
@@ -297,12 +296,12 @@ export function AdminPage() {
                 <table className="w-full min-w-[640px] border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-border-subtle text-xs font-semibold uppercase tracking-wide text-secondary">
-                      <th className="py-3 pr-4">Name</th>
-                      <th className="py-3 pr-4">Email</th>
-                      <th className="py-3 pr-4">Business</th>
-                      <th className="py-3 pr-4">Role</th>
-                      <th className="py-3 pr-4">Status</th>
-                      <th className="py-3 text-right">Action</th>
+                      <th className="py-3 pr-4">{ui("Name")}</th>
+                      <th className="py-3 pr-4">{ui("Email")}</th>
+                      <th className="py-3 pr-4">{ui("Business")}</th>
+                      <th className="py-3 pr-4">{ui("Role")}</th>
+                      <th className="py-3 pr-4">{ui("Status")}</th>
+                      <th className="py-3 text-right">{ui("Action")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-subtle">
@@ -319,7 +318,7 @@ export function AdminPage() {
                           </td>
                           <td className="py-3 pr-4">
                             <StatusBadge
-                              label={u.status}
+                              label={ui(u.status)}
                               tone={u.status === 'ACTIVE' ? 'success' : 'error'}
                             />
                           </td>
@@ -329,7 +328,7 @@ export function AdminPage() {
                               disabled={isSelf || busyId === u.id}
                               onClick={() => setPendingUser({ user: u, nextStatus })}
                             >
-                              {u.status === 'ACTIVE' ? 'Disable' : 'Activate'}
+                              {u.status === 'ACTIVE' ? ui('Disable') : ui('Activate')}
                             </Button>
                           </td>
                         </tr>
@@ -357,21 +356,21 @@ export function AdminPage() {
               tone="error"
               action={
                 <Button variant="secondary" onClick={() => void refreshListings()}>
-                  Retry
+                  {ui("Retry")}
                 </Button>
               }
             >
-              {listingsError}
+              {ui(listingsError)}
             </InlineAlert>
           )}
           {listingsLoading && (
             <div role="status" className="flex items-center gap-2 py-8 text-sm text-secondary">
               <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-              <span>Loading listings…</span>
+              <span>{ui("Loading listings…")}</span>
             </div>
           )}
           {!listingsLoading && listingsData && listingsData.items.length === 0 && (
-            <p className="py-6 text-sm text-secondary">No listings are present.</p>
+            <p className="py-6 text-sm text-secondary">{ui("No listings are present.")}</p>
           )}
           {!listingsLoading && listingsData && listingsData.items.length > 0 && (
             <>
@@ -379,12 +378,12 @@ export function AdminPage() {
                 <table className="w-full min-w-[680px] border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-border-subtle text-xs font-semibold uppercase tracking-wide text-secondary">
-                      <th className="py-3 pr-4">Material</th>
-                      <th className="py-3 pr-4">Business</th>
-                      <th className="py-3 pr-4">Available</th>
-                      <th className="py-3 pr-4">Price</th>
-                      <th className="py-3 pr-4">Status</th>
-                      <th className="py-3 text-right">Action</th>
+                      <th className="py-3 pr-4">{ui("Material")}</th>
+                      <th className="py-3 pr-4">{ui("Business")}</th>
+                      <th className="py-3 pr-4">{ui("Available")}</th>
+                      <th className="py-3 pr-4">{ui("Price")}</th>
+                      <th className="py-3 pr-4">{ui("Status")}</th>
+                      <th className="py-3 text-right">{ui("Action")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-subtle">
@@ -393,7 +392,7 @@ export function AdminPage() {
                         <td className="py-3 pr-4 font-medium text-ink">
                           {item.material}
                           <p className="text-xs font-normal text-secondary">
-                            {item.category} · Grade {item.quality}
+                            {ui(categoryName(item.category))} {ui("· Grade")} {item.quality}
                           </p>
                         </td>
                         <td className="py-3 pr-4 text-ink">{item.businessName}</td>
@@ -401,10 +400,10 @@ export function AdminPage() {
                           {formatQuantity(item.availableQuantity, item.unit)}
                         </td>
                         <td className="py-3 pr-4 font-medium text-forest">
-                          {formatInr(item.pricePerUnit)} / {item.unit}
+                          {formatInr(item.pricePerUnit)} / {ui(item.unit)}
                         </td>
                         <td className="py-3 pr-4">
-                          <StatusBadge label={item.status} tone={listingTone[item.status]} />
+                          <StatusBadge label={ui(item.status)} tone={listingTone[item.status]} />
                         </td>
                         <td className="py-3 text-right">
                           {item.status !== 'REMOVED' && (
@@ -417,7 +416,7 @@ export function AdminPage() {
                                 setRemovalReasonError(null);
                               }}
                             >
-                              Remove
+                              {ui("Remove")}
                             </Button>
                           )}
                         </td>
@@ -440,13 +439,13 @@ export function AdminPage() {
       {/* Confirm account status change */}
       <ConfirmDialog
         open={Boolean(pendingUser)}
-        title={pendingUser?.nextStatus === 'DISABLED' ? 'Disable account' : 'Activate account'}
+        title={pendingUser?.nextStatus === 'DISABLED' ? ui('Disable account') : ui('Activate account')}
         description={
           pendingUser?.nextStatus === 'DISABLED'
-            ? `Disable ${pendingUser.user.email}? This user will no longer be able to sign in or make changes.`
-            : `Reactivate ${pendingUser?.user.email}? This user will regain access to their account.`
+            ? ui("Disable ") + pendingUser.user.email + ui("? This user will no longer be able to sign in or make changes.")
+            : ui("Reactivate ") + pendingUser?.user.email + ui("? This user will regain access to their account.")
         }
-        confirmLabel={pendingUser?.nextStatus === 'DISABLED' ? 'Disable account' : 'Activate account'}
+        confirmLabel={pendingUser?.nextStatus === 'DISABLED' ? ui('Disable account') : ui('Activate account')}
         destructive={pendingUser?.nextStatus === 'DISABLED'}
         isLoading={Boolean(pendingUser && busyId === pendingUser.user.id)}
         onConfirm={() => void confirmUserStatusChange()}
@@ -462,16 +461,15 @@ export function AdminPage() {
           className="m-auto max-h-[90dvh] w-[min(94vw,28rem)] overflow-y-auto rounded-xl bg-white text-ink shadow-xl backdrop:bg-ink/40">
           <div className="p-6 [overflow-wrap:anywhere]">
             <h2 id="remove-listing-title" className="text-lg font-semibold text-ink">
-              Remove listing from discovery
+              {ui("Remove listing from discovery")}
             </h2>
             <p className="mt-2 text-sm text-secondary">
-              Remove &ldquo;{removalTarget.material}&rdquo; from marketplace discovery. Existing
-              offers and deal records will be preserved.
+              {ui("Remove “")}{removalTarget.material}{ui("” from marketplace discovery. Existing offers and deal records will be preserved.")}
             </p>
             <form onSubmit={submitRemoval} noValidate className="mt-4 space-y-4">
               <FormField
                 id="removal-reason"
-                label="Reason"
+                label={ui("Reason")}
                 required
                 error={removalReasonError ?? undefined}
               >
@@ -480,7 +478,7 @@ export function AdminPage() {
                   rows={3}
                   value={removalReason}
                   onChange={(e) => setRemovalReason(e.target.value)}
-                  placeholder="Describe why this listing is being removed…"
+                  placeholder={ui("Describe why this listing is being removed…")}
                   className={fieldInputClass}
                 />
               </FormField>
@@ -490,14 +488,14 @@ export function AdminPage() {
                   disabled={busyId === removalTarget.id}
                   onClick={() => setRemovalTarget(null)}
                 >
-                  Cancel
+                  {ui("Cancel")}
                 </Button>
                 <Button
                   type="submit"
                   variant="danger"
                   isLoading={busyId === removalTarget.id}
                 >
-                  Remove listing
+                  {ui("Remove listing")}
                 </Button>
               </div>
             </form>

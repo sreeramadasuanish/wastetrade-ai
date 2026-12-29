@@ -55,17 +55,12 @@ apiClient.interceptors.request.use((config) => {
   const token = getStoredToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
-    if (combineCalendar && config.method === "get" &&
-        ((location.pathname === "/matches" && config.url === "/api/v1/requirements") ||
-         (location.pathname === "/admin" && config.url === "/api/v1/admin/stats")))
-      config.params = {...config.params, withCalendar:true};
   }
   return config;
 });
 
-type CalendarObserver = (clock: string, activity?: unknown, snapshot?: boolean) => void;
+type CalendarObserver = (clock: string) => void;
 let calendarObserver: CalendarObserver | undefined;
-let combineCalendar = false;
 export let businessDay: string | undefined;
 let marketStamp = -1;
 export function acceptClock(clock:string) {
@@ -77,9 +72,8 @@ export function acceptClock(clock:string) {
 }
 export function watchCalendar(observer?: CalendarObserver) {
   calendarObserver = observer;
-  if (!observer) { combineCalendar = false; businessDay = undefined; marketStamp = -1; }
+  if (!observer) { businessDay = undefined; marketStamp = -1; }
 }
-export function combineCalendarReads(enabled: boolean) { combineCalendar = enabled; }
 
 let profileRevision: string | undefined;
 let profileChanged: (() => void) | undefined;
@@ -90,11 +84,9 @@ export function onProfileRevisionChanged(handler?: () => void) {
 
 apiClient.interceptors.response.use(
   (response) => {
-    const attached = response.config.params?.withCalendar && response.data?.activity;
-    if (attached) response.data = response.data.result;
     const clock = response.headers['x-market-clock'];
     if (clock && response.config.headers.Authorization === `Bearer ${getStoredToken()}` && !obsolete(response.config.signal as AbortSignal)) {
-      if (calendarObserver) calendarObserver(clock, attached, response.config.url === '/api/v1/live/calendar');
+      if (calendarObserver) calendarObserver(clock);
       else acceptClock(clock);
     }
     const revision = response.headers['x-profile-revision'];

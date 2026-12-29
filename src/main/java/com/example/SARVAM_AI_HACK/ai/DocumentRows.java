@@ -14,6 +14,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
+import com.example.SARVAM_AI_HACK.entity.MaterialCategory;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -36,7 +37,7 @@ class DocumentRows {
     }
     private static String hint(String key) {
         return switch(key) {
-            case "category" -> "Only an explicit METAL, PLASTIC, PAPER or TEXTILE category";
+            case "category" -> "Explicit category code from "+MaterialCategory.CODES+" (cardboard is PAPER)";
             case "quality","minimumQuality" -> "Only an explicit grade A, B or C";
             case "quantity" -> "Exact quantity, decimal digits only without units";
             case "unit" -> "Exact unit KG, TONNE or PIECE. Never convert amounts";
@@ -58,7 +59,7 @@ class DocumentRows {
                 || value.matches("(?is).*(https?://|javascript:).*")) return null;
         return switch(k) {
             case "unit" -> value.matches("KG|TONNE|PIECE") ? value:null;
-            case "category" -> value.matches("METAL|PLASTIC|TEXTILE|PAPER") ? value:null;
+            case "category" -> Arrays.stream(MaterialCategory.values()).map(Enum::name).filter(value::equals).findFirst().orElse(null);
             case "quality","minimumQuality" -> value.matches("[ABC]") ? value:null;
             case "quantity" -> value.matches("[0-9]{1,15}(\\.[0-9]{1,3})?") ? value:null;
             case "minPrice","maxPrice","pricePerUnit" -> {

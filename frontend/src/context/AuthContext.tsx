@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { evaluation } from '../services/evaluation';
 import {
   createContext,
@@ -34,6 +35,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  useLanguage();
   const [features,setFeatures] = useState(()=>evaluation());
   const {live,calendar} = features;
   const [user, setUser] = useState<UserResponse | null>(null);
@@ -98,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     onProfileRevisionChanged(session.invalidate);
     const off = observe((h, scheduled) => {
       // Multi-query views receive profile revisions on their regular REST reads.
-      if (scheduled && (calendar || ['/admin', '/matches'].includes(location.pathname))) return;
+      if (scheduled && ['/admin', '/matches'].includes(location.pathname)) return;
       if (!h || h.ids.userId === userId || (h.type === 'BUSINESS_CHANGED' && h.ids.businessId === businessId)) {
         session.invalidate();
       }
@@ -151,9 +153,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }}
     >
       {user && stale && <div role="status" className="fixed bottom-4 left-4 z-50 rounded bg-ink px-3 py-2 text-sm text-white">
-        Reconnecting. Displayed data may be out of date.
+        {ui("Reconnecting. Displayed data may be out of date.")}
       </div>}
-      {live && user && user.id !== readyFor ? <p role="status">Connecting…</p> : children}
+      {live && user && user.id !== readyFor ? <p role="status">{ui("Connecting…")}</p> : children}
     </AuthContext.Provider>
   );
 }

@@ -18,6 +18,13 @@ public class LiveController {
     private final JwtService jwt;
     private final com.example.SARVAM_AI_HACK.service.CalendarActivity activity;
 
+    // The authentication filter supplies X-Market-Clock. A rollover probe needs no inventory snapshot.
+    @GetMapping(value = "/api/v1/live/calendar", params = "clockOnly=true")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void clock(HttpServletResponse response) {
+        response.setHeader("Cache-Control","private, no-store");
+    }
+
     @GetMapping("/api/v1/live/calendar")
     public com.example.SARVAM_AI_HACK.service.CalendarActivity.Snapshot calendar(
             @AuthenticationPrincipal AuthenticatedUser user, HttpServletResponse response) {

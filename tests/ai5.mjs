@@ -6,6 +6,7 @@ import {once} from 'node:events';
 import {provider as speech} from './ai1.mjs';
 const {ws:Socket,wsServer:Server}=createRequire(import.meta.url)('../target/stage1-browser/node_modules/playwright-core/lib/utilsBundle.js');
 const errors=[],calls=[];
+let followUp=false,endBeforeTranscript=false;
 let delayed=false,silent=false,pcm=0,stall=false;
 export function attach(server){
   const upstream=new Server({noServer:true});
@@ -35,15 +36,27 @@ export function attach(server){
         if(frame.type==='client.action.interaction_start'){
           language=frame.initial_language_name;
           assert.ok(['English','Hindi'].includes(language));
-          send('server.action.interaction_connected');
+          if(language==='Hindi')send('server.action.interaction_connected');
           send('server.event.tool_call',{tool:'ACCEPT'});
           send('server.event.transcription',{role:'bot',content:'INVENTED INVENTORY'});
         }else if(frame.type==='client.media.audio_chunk'){
           assert.equal(frame.sample_rate,16000);
           assert.equal(frame.format,'audio/wav');
-          assert.ok(Buffer.from(frame.audio_base64,'base64').length);
+          assert.equal(Buffer.from(frame.audio_base64,'base64').length,960);
           pcm++;
+          if(endBeforeTranscript){
+            endBeforeTranscript=false;
+            send('server.action.interaction_end');
+            return;
+          }
+          if(!silent && heard && followUp){
+            followUp=false;
+            send('server.event.user_speech_start');
+            send('server.event.transcription',{role:'user',content:'my deals'});
+          }
           if(!silent&&!heard){
+            // An English session must stream without waiting for an acknowledgement.
+            if(language==='English')send('server.action.interaction_connected');
             heard=true;
             for(let i=0;i<2;i++)send('server.event.transcription',{role:'user',content:language==='Hindi'?'मेरा स्टॉक':'my stock'});
           }
@@ -53,6 +66,7 @@ export function attach(server){
   });
 }
 export async function provider(req,res){
+  if(req.url==='/v2/systemone')return (await import('./ai3.mjs')).provider(req,res);
   const send=value=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(value));};
   try{
     assert.ok(!req.headers.authorization);
@@ -72,13 +86,21 @@ export async function provider(req,res){
     assert.equal(req.headers['api-subscription-key'],'test-only');
     const parts=[];
     for await(const p of req)parts.push(p);
-    const {model,messages}=JSON.parse(Buffer.concat(parts).toString());
+    const {model,messages,response_format}=JSON.parse(Buffer.concat(parts).toString());
     const [system,input]=messages.map(m=>m.content);
     assert.doesNotMatch(input,/reviewToken|businessId|fixture-voice-only|@example/);
     calls.push(input);
     let reply;
     if(system.includes('Classify a WasteTrade')){
       assert.equal(model,'sarvam-105b');
+      assert.equal(response_format.type,'json_schema');
+      assert.equal(response_format.json_schema.strict,true);
+      const schema=response_format.json_schema.schema;
+      assert.deepEqual([...schema.required].sort(),['argument','tool']);
+      assert.equal(schema.additionalProperties,false);
+      assert.ok(schema.properties.tool.enum.includes('STOCK') && schema.properties.tool.enum.includes('DEALS'));
+      assert.ok(!schema.properties.tool.enum.includes('SHELL'));
+      assert.equal(schema.properties.argument.type,'string');
       const question=JSON.parse(input).question;
       assert.equal(JSON.parse(Buffer.concat(parts)).reasoning_effort,null);
       const tool=({'My stock':'STOCK','my stock':'STOCK','मेरा स्टॉक':'STOCK','find copper':'MARKET','open marketplace':'OPEN',
@@ -90,7 +112,8 @@ export async function provider(req,res){
       if(question==='How do I sell?')reply={tool:'HELP',argument:'STOCK'};
       if(delayed){delayed=false;await wait(950);}
     }else if(system.includes('extract structured')){
-      reply={material:'Copper',category:'METAL',quantity:'20',unit:'KG'};
+      reply={material:input.includes('second batch')?'Copper scrap':'Copper',category:input.includes('mixed sample')?'PLASTIC':'METAL',quantity:'20',unit:'KG',
+        ...(input.includes('mixed sample')?{description:'Copper wire'}:{})};
     }else if(system.includes('marketplace query')){
       reply={changes:{q:'Copper'},issues:[]};
     }else{
@@ -136,7 +159,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
       assert.equal(f.type,expected,text+' '+JSON.stringify(errors));
       return f.answer;
     }
-    return {ws,send,frames,ask};
+    return {ws,send,frames,ask,nextId:()=>++i};
   }
   const writeCounts=()=>sql("select (select count(*) from listings),(select count(*) from requirements),(select count(*) from offers),(select count(*) from deals)");
   if(phase==='deadlines'){
@@ -159,6 +182,9 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     p.on('pageerror',e=>errors.push(e.message));
     p.on('request',r=>{
       if(/fixture-voice-only|sarvam\.ai|access_token=/.test(r.url()+JSON.stringify(r.headers())))violations.push('credential');
+      // The editor runs a read-only Prism check after an explicit draft handoff.
+      if(reviewed && r.method()==='POST' && r.url()===api+'/api/v1/ai/consistency'
+        && /copper/i.test(r.postData()||''))return;
       // The ordinary editor privately backs up text after explicit application.
       if(reviewed && r.method()==='PUT' && r.url()===api+'/api/v1/editor-recovery/listing/new'
         && /copper/i.test(r.postData()||''))return;
@@ -192,7 +218,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     };
     const stopped=async()=>p.waitForFunction(()=>window.tracks.length&&window.tracks.every(t=>t.readyState==='ended'));
     const state=name=>name==='Ready'||name==='Off'?modal.locator('input:enabled').waitFor():
-      modal.getByText(name==='Listening'?'Listening…':'Playing reply…',{exact:true}).waitFor();
+      modal.getByText(name==='Listening'?'Mic on · Listening…':'Mic on · Playing reply…',{exact:true}).waitFor();
     try{
       if(phase==='deadlines')await p.clock.install();
       let release;
@@ -205,8 +231,31 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
       await state('Ready');
       if(phase==='deadlines'){
         silent=true;
-        await click('Use microphone');await state('Listening');
-        await until(()=>pcm>0);
+        let resume;
+        const hold=new Promise(resolve=>{resume=resolve;});
+        await p.route('**/ai/voice/sessions',async r=>{
+          const response=await r.fetch();
+          await hold;await r.fulfill({response});
+        },{times:1});
+        const requested=p.waitForRequest(r=>r.url().endsWith('/ai/voice/sessions'));
+        await click('Start voice chat');await requested;
+        await click('Minimize assistant');await click('AI Assistant');await state('Ready');
+        const revoked=p.waitForResponse(r=>r.url().includes('/ai/voice/sessions/')&&r.request().method()==='DELETE');
+        resume();assert.ok((await revoked).ok());
+        assert.equal(await p.evaluate(()=>window.tracks.length),0);
+        endBeforeTranscript=true;
+        const beforeEnd=pcm;
+        await click('Start voice chat');
+        await modal.getByText(/Voice chat ended without a new question/).waitFor();
+        await stopped();
+        assert.ok(pcm>beforeEnd);
+        assert.equal(await modal.locator('article').count(),0);
+        assert.ok(await button('Record question').isEnabled());
+        assert.equal(await modal.getByLabel('Ask a question').inputValue(),'');
+        console.log('PASS agent ends before transcription, microphone released and fallback enabled');
+        const beforeTimeout=pcm;
+        await click('Start voice chat');await state('Listening');
+        await until(()=>pcm>beforeTimeout);
         await p.clock.fastForward(26000);
         await state('Off');await stopped();
         await modal.getByText(/timed out/).waitFor();
@@ -216,15 +265,26 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
         return;
       }
       await p.evaluate(()=>window.deny=true);
-      await click('Use microphone');await modal.getByText(/permission denied/).waitFor();
+      await click('Start voice chat');await modal.getByText(/permission denied/).waitFor();
       await p.evaluate(()=>window.deny=false);
-      await click('Use microphone');await state('Speaking');
+      await click('Start voice chat');await state('Speaking');
       await modal.getByText(/100.000 KG available/).waitFor();
-      await stopped();await click('Interrupt');await state('Ready');
+      assert.ok(await p.evaluate(()=>window.tracks.some(t=>t.readyState==='live')));
+      assert.equal(await modal.locator('article').count(),1);
+      followUp=true;
+      await modal.getByText('my deals',{exact:true}).waitFor();
+      await state('Speaking');
+      assert.equal(await modal.locator('article').count(),2);
+      assert.equal(sockets.length,1);
+      assert.doesNotMatch(await modal.innerText(),/INVENTED/);
+      await click('Skip reply');await state('Listening');
+      await click('End voice chat');await stopped();await state('Ready');
+      assert.ok(await button('Record question').isVisible());
+      console.log('PASS continuous conversation, duplicate transcript, interruption and explicit microphone release');
       assert.equal(await button('Mute').count(),0);
       silent=true;
       const before=pcm;
-      await click('Use microphone');await state('Listening');await until(()=>pcm>before);
+      await click('Start voice chat');await state('Listening');await until(()=>pcm>before);
       await p.evaluate(()=>{
         Object.defineProperty(document,'hidden',{value:true,configurable:true});
         document.dispatchEvent(new Event('visibilitychange'));
@@ -254,9 +314,12 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
       await click('AI Assistant');await state('Ready');
       await click('Close assistant');await click('AI Assistant');
       await p.setViewportSize({width:1250,height:840});
-      assert.equal(await modal.getByRole('combobox').count(),0);
+      await modal.getByLabel('Voice language').selectOption('hi-IN');
+      assert.equal(await modal.getByRole('combobox').count(),1);
       await state('Ready');
-      await ask('मेरा स्टॉक');await modal.getByText(/मेरा स्टॉक 1/).waitFor();
+      await click('Start voice chat');await state('Speaking');await click('End voice chat');await stopped();
+      await modal.getByText(/मेरा स्टॉक 1/).waitFor();
+      await ask('मेरा स्टॉक');await modal.getByText(/मेरा स्टॉक 1/).nth(1).waitFor();
       await p.context().setOffline(true);
       await state('Off');await p.context().setOffline(false);
       await wait(300);
@@ -282,6 +345,13 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     await ticket('other','en-IN',404,ui,'/'+t.id);
     const supplier=await open(await ticket('supplier'));
     const outsider=await open(await ticket('other'));
+    const beforeLookups=calls.length;
+    assert.match((await supplier.ask('Current stock.')).cards[0].text,/100\.000 KG/);
+    assert.equal((await outsider.ask('Current stock.')).cards.length,0);
+    assert.match((await supplier.ask('What is my current stock?')).cards[0].text,/100\.000 KG/);
+    assert.equal((await outsider.ask('Please show my inventory.')).cards.length,0);
+    assert.equal((await supplier.ask('Show me my deals.')).cards.length,0);
+    assert.equal(calls.length,beforeLookups);
     assert.equal((await outsider.ask('my stock')).cards.length,0);
     assert.equal((await outsider.ask('my requirements')).cards.length,0);
     assert.match((await buyer.ask('find copper')).cards[0].path,new RegExp(l.id));
@@ -309,6 +379,9 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     const deal=await call('supplier','offers/'+bid.id+'/accept',{reviewToken:bid.reviewToken},201);
     await inventory(l.id,100,25);
     await stock(75);
+    assert.match((await supplier.ask('Check my stock')).cards[0].text,/75\.000 KG/);
+    assert.match((await supplier.ask('CURRENT  INVENTORY?')).cards[0].text,/75\.000 KG/);
+    assert.match((await supplier.ask('Show me my deals.')).cards[0].path,new RegExp(deal.id));
     assert.equal((await outsider.ask('my deals')).cards.length,0);
     assert.match((await buyer.ask('my deals')).cards[0].path,new RegExp(deal.id));
     assert.ok((await buyer.ask('buyer dashboard')).cards.length);
@@ -322,12 +395,13 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     console.log('PASS origins, authentication, one-use tickets, all intents, owner isolation, live stock, read-only drafts, duplicate turns and rejected tool arguments');
     const before=calls.length;
     delayed=true;
-    outsider.send({type:'ask',text:'make listing',speak:true,id:5});
+    const cancelId=outsider.nextId();
+    outsider.send({type:'ask',text:'make listing',speak:true,id:cancelId});
     await until(()=>calls.length>before);
-    outsider.send({type:'cancel',id:5});
+    outsider.send({type:'cancel',id:cancelId});
     await wait(1100);
     assert.equal(calls.length,before+1);
-    assert.ok(!outsider.frames.some(f=>f.id===5&&f.type==='answer'));
+    assert.ok(!outsider.frames.some(f=>f.id===cancelId&&f.type==='answer'));
     const closed=once(buyer.ws,'close');
     await ticket('buyer','en-IN',204,ui,'/'+t.id);
     await closed;
@@ -339,7 +413,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     hi.send({type:'listen',id:1,speak:true});
     await until(()=>hi.frames.some(f=>f.type==='listen'||f.type==='error'));
     assert.equal(hi.frames[0]?.type,'listen',JSON.stringify([hi.frames,errors]));
-    hi.ws.send(Buffer.alloc(1024));
+    hi.ws.send(Buffer.alloc(960));
     await until(()=>hi.frames.some(f=>Buffer.isBuffer(f)||f.type==='error'));
     assert.ok(hi.frames.some(Buffer.isBuffer),JSON.stringify([hi.frames,errors]));
     assert.equal(hi.frames.filter(f=>f.type==='answer').length,1);

@@ -14,14 +14,14 @@ const variantClasses: Record<ButtonVariant, string> = {
   primary:
     'bg-forest text-white hover:bg-forest-hover border border-forest disabled:opacity-60',
   secondary:
-    'bg-white text-ink hover:bg-canvas border border-border-subtle disabled:opacity-60',
+    'bg-white text-ink hover:bg-mint hover:border-blue-300 border border-border-subtle disabled:opacity-60',
   danger:
     'bg-error text-white hover:bg-red-700 border border-error disabled:opacity-60',
   ghost:
     'bg-transparent text-ink hover:bg-mint/60 border border-transparent disabled:opacity-60',
 };
 
-const base = 'inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-sm font-medium transition-colors cursor-pointer';
+const base = 'inline-flex max-w-full min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-sm font-semibold transition-colors cursor-pointer';
 
 export function ActionLink({variant='secondary',className='',...props}:LinkProps & {variant?:ButtonVariant}) {
   return <Link {...props} className={`${base} ${variantClasses[variant]} ${className}`}/>;

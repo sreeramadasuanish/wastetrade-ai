@@ -1,3 +1,4 @@
+import { languageCode, translate } from '../i18n/locale';
 import type { MaterialUnit } from '../types/api';
 
 const inrFormatter = new Intl.NumberFormat('en-IN', {
@@ -20,13 +21,13 @@ export function formatInr(value: string | number): string {
 export function formatQuantity(value: string | number, unit: MaterialUnit): string {
   const numeric = typeof value === 'string' ? Number(value) : value;
   const formatted = Number.isFinite(numeric) ? numberFormatter.format(numeric) : String(value);
-  return `${formatted} ${unit}`;
+  return `${formatted} ${translate(unit)}`;
 }
 
 export function formatDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat('en-IN', {
+  return new Intl.DateTimeFormat(languageCode()+'-IN', {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(date);

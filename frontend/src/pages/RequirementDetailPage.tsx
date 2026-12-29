@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { useState } from 'react';
 import { isAxiosError } from 'axios';
 import { useLocation, useParams } from 'react-router-dom';
@@ -19,6 +20,7 @@ export function RequirementDetailPage() {
 }
 
 function RequirementDetail({id}:{id:string}) {
+  useLanguage();
   const {user} = useAuth();
   const {state} = useLocation();
   const search = typeof state?.requirementsSearch === 'string' ? state.requirementsSearch : '';
@@ -40,22 +42,22 @@ function RequirementDetail({id}:{id:string}) {
   });
 
   return <div className="mx-auto max-w-3xl space-y-4">
-    <ActionLink to={{pathname:'/requirements',search}}><ArrowLeft size={16} aria-hidden/>Back to My Requirements</ActionLink>
-    {!item && !error && <p role="status">Loading requirement…</p>}
-    {error && <InlineAlert tone="error" title="Unable to load requirement"
-      action={<Button variant="secondary" onClick={()=>{setError('');void refresh();}}>Retry</Button>}>
-      {error}
+    <ActionLink to={{pathname:'/requirements',search}}><ArrowLeft size={16} aria-hidden/>{ui("Back to My Requirements")}</ActionLink>
+    {!item && !error && <p role="status">{ui("Loading requirement…")}</p>}
+    {error && <InlineAlert tone="error" title={ui("Unable to load requirement")}
+      action={<Button variant="secondary" onClick={()=>{setError('');void refresh();}}>{ui("Retry")}</Button>}>
+      {ui(error)}
     </InlineAlert>}
     {item && <>
       <Card className="min-w-0 space-y-3">
         <RequirementOverview item={item} detail/>
-        <p className="text-xs text-secondary">Updated {formatDateTime(item.updatedAt)}</p>
+        <p className="text-xs text-secondary">{ui("Updated")} {formatDateTime(item.updatedAt)}</p>
         {!error && item.status!=='CLOSED' && <div className="flex flex-wrap gap-2">
           <RequirementLinks item={item} detail/>
         </div>}
       </Card>
       <Card className="min-w-0 space-y-3">
-        <h2 className="text-lg font-semibold text-ink">Notes</h2>
+        <h2 className="text-lg font-semibold text-ink">{ui("Notes")}</h2>
         <ItemNotes item={item} detail/>
       </Card>
     </>}

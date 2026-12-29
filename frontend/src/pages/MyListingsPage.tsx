@@ -1,3 +1,5 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { useToast } from '../context/ToastContext';
 import { DocumentLink } from '../components/DocumentImport';
 import { InventoryHeading, ItemNotes } from '../components/InventorySummary';
 import { ActionLink } from '../components/Button';
@@ -35,12 +37,13 @@ type PendingAction =
   | { type: 'delete'; listing: ListingResponse };
 
 export function MyListingsPage() {
+  useLanguage();
+  const notify = useToast();
   const {query, page, setPage} = useInventoryQuery();
   const { user } = useAuth();
   const [data, setData] = useState<PageResponse<ListingResponse> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -78,10 +81,9 @@ export function MyListingsPage() {
     const action = listing.status === 'ACTIVE' ? 'pause' : 'resume';
     setActionBusyId(listing.id);
     setError(null);
-    setFeedback(null);
     try {
       await changePublication(listing.id, action);
-      setFeedback(action === 'pause' ? 'Listing paused.' : 'Listing resumed.');
+      notify(action === 'pause' ? 'listingPaused' : 'listingResumed', listing.id);
       await refreshView();
     } catch (err) {
       await refreshView();
@@ -96,17 +98,16 @@ export function MyListingsPage() {
     const { type, listing } = pendingAction;
     setActionBusyId(listing.id);
     setError(null);
-    setFeedback(null);
     try {
       if (type === 'publish') {
         await publishListing(listing.id);
-        setFeedback('Listing published.');
+        notify('listingPublished', listing.id);
       } else if (type === 'close') {
         await closeListing(listing.id);
-        setFeedback('Listing closed.');
+        notify('listingClosed', listing.id);
       } else {
         await deleteListingDraft(listing.id);
-        setFeedback('Draft listing deleted.');
+        notify('listingDeleted', listing.id);
       }
       setPendingAction(null);
       await refreshView();
@@ -122,52 +123,51 @@ export function MyListingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="My Listings"
-        description="Manage published stock, drafts and listing history."
+        title={ui("My Listings")}
+        description={ui("Manage published stock, drafts and listing history.")}
         action={
           <div className="flex flex-wrap gap-2">
             <DocumentLink target="LISTING" />
-            <ActionLink to="/listings/new" variant="primary"><Plus className="h-4 w-4" />Create listing</ActionLink>
+            <ActionLink to="/listings/new" variant="primary"><Plus className="h-4 w-4" />{ui("Create listing")}</ActionLink>
           </div>
         }
       />
 
       <FilterBar kind="listing" />
-      {feedback && <InlineAlert tone="success">{feedback}</InlineAlert>}
       {error && (
         <InlineAlert
           tone="error"
           action={
             <Button variant="secondary" onClick={() => void refreshView()}>
-              Retry
+              {ui("Retry")}
             </Button>
           }
         >
-          {error}
+          {ui(error)}
         </InlineAlert>
       )}
 
       {loading && (
         <div role="status" className="flex items-center gap-2 py-12 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />
-          <span>Loading your listings…</span>
+          <span>{ui("Loading your listings…")}</span>
         </div>
       )}
 
       {!loading && data && data.items.length === 0 && (
         <Card className="flex flex-col items-start gap-3 py-10">
-          <h2 className="text-lg font-semibold text-ink">No listings in this view</h2>
-          <p className="text-sm text-secondary">Adjust filters or choose All to review your listings.</p>
-          <ActionLink to="/listings/new" variant="primary"><Plus className="h-4 w-4" />Create listing</ActionLink>
+          <h2 className="text-lg font-semibold text-ink">{ui("No listings in this view")}</h2>
+          <p className="text-sm text-secondary">{ui("Adjust filters or choose All to review your listings.")}</p>
+          <ActionLink to="/listings/new" variant="primary"><Plus className="h-4 w-4" />{ui("Create listing")}</ActionLink>
         </Card>
       )}
 
       {!loading && data && data.items.length > 0 && (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="discovery-grid">
             {data.items.map((listing) => (
-              <Card key={listing.id} padded={false} className="flex flex-col overflow-hidden">
-                <ListingImage
+              <Card key={listing.id} padded={false} className="material-card flex flex-col overflow-hidden">
+                <ListingImage category={listing.category}
                   listingId={listing.id}
                   hasImage={listing.hasImage}
                   alt={listing.material}
@@ -178,26 +178,26 @@ export function MyListingsPage() {
 
                   <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border-subtle pt-3 text-sm">
                     <span className="font-medium text-ink">
-                      {Number(listing.remainingQuantity) === 0 ? 'Exhausted'
-                        : Number(listing.availableQuantity) === 0 ? 'Fully reserved'
-                        : listing.eligibility.eligible ? 'Available now' : 'Unavailable for purchase'}
+                      {Number(listing.remainingQuantity) === 0 ? ui('Exhausted')
+                        : Number(listing.availableQuantity) === 0 ? ui('Fully reserved')
+                        : listing.eligibility.eligible ? ui('Available now') : ui('Unavailable for purchase')}
                     </span>
                     <span className="font-semibold text-forest">
-                      {formatInr(listing.pricePerUnit)} / {listing.unit}
+                      {formatInr(listing.pricePerUnit)} / {ui(listing.unit)}
                     </span>
                   </div>
 
                   <p className="text-sm text-secondary">
-                    Remaining {formatQuantity(listing.remainingQuantity, listing.unit)} · Reserved {formatQuantity(listing.reservedQuantity, listing.unit)} · Available (unreserved) {formatQuantity(listing.availableQuantity, listing.unit)}
+                    {ui("Remaining")} {formatQuantity(listing.remainingQuantity, listing.unit)} {ui("· Reserved")} {formatQuantity(listing.reservedQuantity, listing.unit)} {ui("· Available (unreserved)")} {formatQuantity(listing.availableQuantity, listing.unit)}
                   </p>
                   {listing.status === 'DRAFT' && Number(listing.remainingQuantity) === 0 && (
-                    <p className="text-xs text-secondary">Add stock before publishing.</p>
+                    <p className="text-xs text-secondary">{ui("Add stock before publishing.")}</p>
                   )}
                   <ItemNotes item={listing}/>
                   <div className="mt-auto flex flex-wrap gap-2 pt-2">
-                    <ActionLink to={'/listings/'+listing.id}>View details</ActionLink>
+                    <ActionLink to={'/listings/'+listing.id}>{ui("View details")}</ActionLink>
                     {listing.status !== 'CLOSED' && listing.status !== 'REMOVED' && (
-                      <ActionLink to={'/listings/'+listing.id+'/edit'}>Edit</ActionLink>
+                      <ActionLink to={'/listings/'+listing.id+'/edit'}>{ui("Edit")}</ActionLink>
                     )}
                     {listing.status === 'DRAFT' && (
                       <>
@@ -205,14 +205,14 @@ export function MyListingsPage() {
                           onClick={() => setPendingAction({ type: 'publish', listing })}
                           disabled={actionBusyId === listing.id || Number(listing.remainingQuantity) === 0}
                         >
-                          Publish
+                          {ui("Publish")}
                         </Button>
                         <Button
                           variant="ghost"
                           onClick={() => setPendingAction({ type: 'delete', listing })}
                           disabled={actionBusyId === listing.id}
                         >
-                          Delete
+                          {ui("Delete")}
                         </Button>
                       </>
                     )}
@@ -222,7 +222,7 @@ export function MyListingsPage() {
                         isLoading={actionBusyId === listing.id}
                         onClick={() => void handleTogglePause(listing)}
                       >
-                        {listing.status === 'ACTIVE' ? 'Pause' : 'Resume'}
+                        {listing.status === 'ACTIVE' ? ui('Pause') : ui('Resume')}
                       </Button>
                     )}
                     {listing.status !== 'CLOSED' && listing.status !== 'REMOVED' && (
@@ -231,7 +231,7 @@ export function MyListingsPage() {
                         onClick={() => setPendingAction({ type: 'close', listing })}
                         disabled={actionBusyId === listing.id}
                       >
-                        Close
+                        {ui("Close")}
                       </Button>
                     )}
                   </div>
@@ -253,24 +253,24 @@ export function MyListingsPage() {
         open={Boolean(pendingAction)}
         title={
           pendingAction?.type === 'publish'
-            ? 'Publish listing'
+            ? ui('Publish listing')
             : pendingAction?.type === 'close'
-              ? 'Close listing'
-              : 'Delete draft listing'
+              ? ui('Close listing')
+              : ui('Delete draft listing')
         }
         description={
           pendingAction?.type === 'publish'
-            ? `Publish "${pendingAction.listing.material}" so buyers can discover it?`
+            ? ui("Publish \"") + pendingAction.listing.material + ui("\" so buyers can discover it?")
             : pendingAction?.type === 'close'
-              ? `Close "${pendingAction.listing.material}"? Closed listings cannot be reopened.`
-              : `Permanently delete draft "${pendingAction?.listing.material}"?`
+              ? ui("Close \"") + pendingAction.listing.material + ui("\"? Closed listings cannot be reopened.")
+              : ui("Permanently delete draft \"") + pendingAction?.listing.material + "\"?"
         }
         confirmLabel={
           pendingAction?.type === 'publish'
-            ? 'Publish'
+            ? ui('Publish')
             : pendingAction?.type === 'close'
-              ? 'Close listing'
-              : 'Delete draft'
+              ? ui('Close listing')
+              : ui('Delete draft')
         }
         destructive={pendingAction?.type === 'delete'}
         isLoading={Boolean(pendingAction && actionBusyId === pendingAction.listing.id)}

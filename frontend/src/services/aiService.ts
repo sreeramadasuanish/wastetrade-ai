@@ -9,6 +9,18 @@ import type {
   TranslateResponse,
 } from '../types/ai';
 
+export type Dictation = { transcript:string; original:string; degraded:boolean; languageCode:string };
+export async function dictateAudio(audio:File,languageCode:string,signal:AbortSignal,spelling:string,heardAs:string) {
+  const form = new FormData();
+  form.append('audio',audio);
+  if(spelling)form.append('spelling',spelling);
+  if(heardAs)form.append('heardAs',heardAs);
+  const {data}=await apiClient.post<Dictation>('/api/v1/ai/dictate',form,{
+    params:{languageCode},headers:{'Content-Type':'multipart/form-data'},timeout:50000,signal,
+  });
+  return data;
+}
+
 export async function transcribeAudio(
   audio: Blob,
   filename: string,

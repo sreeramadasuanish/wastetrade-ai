@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { translate as ui, useLanguage } from '../i18n/locale';
+import { SlidersHorizontal, X, Search } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from './Button';
 import { fieldInputClass } from './FormField';
@@ -25,15 +27,44 @@ export function useTradeQuery() {
 }
 
 export function TradeFilters({offers=false}: {offers?:boolean}) {
+  useLanguage();
   const {params,apply} = useTradeQuery();
   const [,setParams] = useSearchParams();
+  const dialog=useRef<HTMLDialogElement>(null);
+  const material=useRef<HTMLInputElement>(null);
+  const fields:Record<string,string>={material:'Material',counterparty:'Counterparty business',role:'My role',sort:'Sort by',createdFrom:'Created from',createdTo:'Created through',unit:'Unit',status:'Revision status'};
+  const orders:Record<string,string>={'':'Newest',oldest:'Oldest',price_asc:'Unit price ↑',price_desc:'Unit price ↓',quantity_asc:'Quantity ↑',quantity_desc:'Quantity ↓'};
+  const [draft,setDraft]=useState<Record<string,string>>({});
+  function open(sort=params.get('sort')||''){
+    setDraft({...Object.fromEntries(params),sort,material:material.current?.value||''});
+    setError(!params.get('unit') && /^(price|quantity)_/.test(sort)?'Choose a unit to compare quantities or prices.':'');
+    dialog.current!.showModal();
+  }
   const [error,setError] = useState('');
-  const control = (key:string) => ({name:key,defaultValue:params.get(key) || '', className:fieldInputClass+' min-w-0'});
+  const control = (key:string) => ({name:key,value:draft[key] || '', className:fieldInputClass+' min-w-0',
+    onChange:(event:React.ChangeEvent<HTMLInputElement|HTMLSelectElement>)=>{
+      const value=event.target.value;
+      setDraft(old=>({...old,[key]:value}));
+      setError('');
+    }});
   const chips = [...params].filter(([key])=>['material','counterparty','role','sort','createdFrom','createdTo','unit','listingId',...(offers?['status']:[])].includes(key));
-  return <div className="space-y-2">
-    <details className="rounded-xl border border-border-subtle bg-white p-4">
-      <summary className="cursor-pointer font-medium text-forest">Filter and sort</summary>
-      <form key={params.toString()} className="mt-3 space-y-3 text-sm" onSubmit={event=>{
+  return <div className="filter-surface space-y-3">
+    <div className="discovery-tools">
+      <form key={params.get('material')||''} className="search-field" onSubmit={e=>{e.preventDefault();apply({material:material.current!.value.trim()});}}>
+        <input className={fieldInputClass} ref={material} type="search" defaultValue={params.get('material')||''} placeholder={ui("Search materials…")} aria-label={ui("Search materials")}/>
+        <Button type="submit" aria-label={ui("Search")}><Search size={18}/></Button>
+      </form>
+      <select className={fieldInputClass} aria-label={ui("Sort by")} value={params.get('sort')||''} onChange={e=>{
+        const sort=e.target.value;
+        if(!params.get('unit') && /^(price|quantity)_/.test(sort)) open(sort);
+        else apply({sort,material:material.current?.value.trim()||''});
+      }}>{Object.entries(orders).map(([key,label])=><option key={key} value={key}>{ui(label)}</option>)}</select>
+      <Button variant="secondary" icon={<SlidersHorizontal size={17}/>} onClick={()=>open()} aria-haspopup="dialog">{ui("Filters")}</Button>
+    </div>
+    <dialog className="filter-dialog m-auto max-h-[90dvh] w-[min(94vw,42rem)] overflow-y-auto rounded-2xl bg-white p-5 text-ink backdrop:bg-ink/40" ref={dialog} aria-labelledby="trade-filter-title">
+      <div className="flex items-center justify-between"><h2 className="font-bold" id="trade-filter-title">{ui("Filter and sort")}</h2>
+        <Button variant="ghost" aria-label={ui("Close filters")} onClick={()=>dialog.current?.close()}><X/></Button></div>
+      <form className="mt-3 space-y-3 text-sm" onSubmit={event=>{
         event.preventDefault();
         const values: Record<string,string> = {};
         new FormData(event.currentTarget).forEach((v,k)=>values[k]=String(v).trim());
@@ -43,34 +74,35 @@ export function TradeFilters({offers=false}: {offers?:boolean}) {
           return setError('Choose a unit to compare quantities or prices.');
         if(offers && values.status && values.status !== 'PENDING') values.view='history';
         setError('');
+        dialog.current?.close();
         apply(values);
       }}>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label>My role<select {...control('role')}><option value="">Either</option><option value="buyer">Buyer</option><option value="supplier">Supplier</option></select></label>
-          <label>Material<input {...control('material')} type="search" /></label>
-          <label>Counterparty business<input {...control('counterparty')} type="search" /></label>
-          {offers && <label>Revision status<select {...control('status')}><option value="">Any</option>
-            {['PENDING','ACCEPTED','SUPERSEDED','REJECTED','WITHDRAWN'].map(s=><option key={s}>{s}</option>)}
+        <div className="grid gap-3 sm:grid-cols-2 ">
+          <label>{ui("My role")}<select {...control('role')}><option value="">{ui("Either")}</option><option value="buyer">{ui("Buyer")}</option><option value="supplier">{ui("Supplier")}</option></select></label>
+          <label>{ui("Material")}<input {...control('material')} type="search" /></label>
+          <label>{ui("Counterparty business")}<input {...control('counterparty')} type="search" /></label>
+          {offers && <label>{ui("Revision status")}<select {...control('status')}><option value="">{ui("Any")}</option>
+            {['PENDING','ACCEPTED','SUPERSEDED','REJECTED','WITHDRAWN'].map(s=><option key={s} value={s}>{ui(s)}</option>)}
           </select></label>}
-          <label>Unit<select {...control('unit')}><option value="">Any</option><option>KG</option><option>TONNE</option><option>PIECE</option></select></label>
-          <label>Sort by<select {...control('sort')}><option value="">Newest</option><option value="oldest">Oldest</option>
-            <option value="price_asc">Unit price ↑</option><option value="price_desc">Unit price ↓</option>
-            <option value="quantity_asc">Quantity ↑</option><option value="quantity_desc">Quantity ↓</option>
+          <label>{ui("Unit")}<select {...control('unit')}><option value="">{ui("Any")}</option><option value="KG">{ui('KG')}</option><option value="TONNE">{ui('TONNE')}</option><option value="PIECE">{ui('PIECE')}</option></select></label>
+          <label>{ui("Sort by")}<select {...control('sort')}><option value="">{ui("Newest")}</option><option value="oldest">{ui("Oldest")}</option>
+            <option value="price_asc">{ui("Unit price ↑")}</option><option value="price_desc">{ui("Unit price ↓")}</option>
+            <option value="quantity_asc">{ui("Quantity ↑")}</option><option value="quantity_desc">{ui("Quantity ↓")}</option>
           </select></label>
-          <label>Created from<input {...control('createdFrom')} type="date" /></label>
-          <label>Created through<input {...control('createdTo')} type="date" /></label>
+          <label>{ui("Created from")}<input {...control('createdFrom')} type="date" /></label>
+          <label>{ui("Created through")}<input {...control('createdTo')} type="date" /></label>
         </div>
-        <p className="text-secondary">Dates refer to {offers?'revision':'agreement'} creation in Asia/Kolkata. Price and quantity sorts require a unit.</p>
-        {error && <p role="alert" className="text-error">{error}</p>}
-        <Button type="submit">Apply filters</Button>
+        <p className="text-secondary">{ui("Dates refer to")} {offers?ui('revision'):ui('agreement')} {ui("creation in Asia/Kolkata. Price and quantity sorts require a unit.")}</p>
+        {error && <p role="alert" className="text-error">{ui(error)}</p>}
+        <Button type="submit">{ui("Apply filters")}</Button>
       </form>
-    </details>
+    </dialog>
     {chips.length>0 && <div className="flex flex-wrap items-center gap-2 text-sm">
       {chips.map(([key,value])=><button key={key} className="max-w-full break-words rounded-xl bg-mint px-3 py-2 text-forest"
         onClick={()=>apply(key==='unit' && /^(price|quantity)_/.test(params.get('sort') || '') ? {unit:'',sort:''}:{[key]:''})}>
-        {key==='listingId'?'Selected listing':key.replace(/([A-Z])/g,' $1')+' · '+value.replaceAll('_',' ')} ×
+        {key==='listingId'?ui('Selected listing'):ui(fields[key])+' · '+(key==='sort'?ui(orders[value]):['material','counterparty'].includes(key)?value:ui(value))} ×
       </button>)}
-      <Button variant="ghost" onClick={()=>{setError('');setParams({});}}>Reset filters</Button>
+      <Button variant="ghost" onClick={()=>{if(material.current)material.current.value='';setError('');setParams({});}}>{ui("Clear all")}</Button>
     </div>}
   </div>;
 }

@@ -4,13 +4,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import java.net.URI;
 import java.net.http.*;
+import java.nio.ByteBuffer;
+import java.io.ByteArrayOutputStream;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 import static com.example.SARVAM_AI_HACK.ai.VoiceTools.JSON;
 
-/** Voice Agents SDK 0.0.42 wire contract. A connection belongs to exactly one explicit microphone turn. */
+/** Voice Agents SDK 0.0.42 wire contract. A connection belongs to exactly one explicit microphone session. */
 @Component
 public class VoiceAgent {
     private static final String RUNTIME="https://apps.sarvam.ai/api/app-runtime";
@@ -30,7 +32,7 @@ public class VoiceAgent {
                 && (runtime.equals(RUNTIME)||local());
     }
 
-    Link connect(String language,Runnable ready,Consumer<String> transcript,Runnable lost) throws Exception {
+    Link connect(String language,Runnable ready,Runnable speaking,Consumer<String> transcript,Runnable lost) throws Exception {
         var uri=URI.create(runtime+"/orgs/"+org+"/workspaces/"+workspace+"/apps/"+app+"/url?interaction_type=call");
         var request=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(6)).header("X-API-Key",key).GET().build();
         var response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
@@ -55,7 +57,7 @@ public class VoiceAgent {
         var url=URI.create(signed+(signed.contains("?")?"&":"?")+"user_identifier="+UUID.randomUUID()
                 +"&user_identifier_type=custom&input_sample_rate=16000&output_sample_rate=16000&interaction_type=call");
         if(Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        var link=new Link(language,ready,transcript,lost);
+        var link=new Link(language,ready,speaking,transcript,lost);
         try {
             http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5)).buildAsync(url,link).get(7,TimeUnit.SECONDS);
             return link;
@@ -63,29 +65,56 @@ public class VoiceAgent {
     }
 
     static class Link implements WebSocket.Listener {
+        private static final System.Logger LOG=System.getLogger(VoiceAgent.class.getName());
+        // At 30 ms per microphone frame, cap queued latency at about 1.5 seconds.
+        private final BlockingQueue<String> outbound=new ArrayBlockingQueue<>(50);
+        private volatile Thread writer;
+        private final ByteArrayOutputStream binary=new ByteArrayOutputStream();
         private final String language;
-        private final Runnable ready,lost;
+        private final Runnable ready,speaking,lost;
         private final Consumer<String> transcript;
         private final StringBuilder buffer=new StringBuilder();
         private volatile WebSocket socket;
         private volatile boolean closed;
-        private boolean received;
-        Link(String language,Runnable ready,Consumer<String> transcript,Runnable lost){
-            this.language=language;this.ready=ready;this.transcript=transcript;this.lost=lost;
+        private String previous;
+        private long previousAt;
+        Link(String language,Runnable ready,Runnable speaking,Consumer<String> transcript,Runnable lost){
+            this.language=language;this.ready=ready;this.speaking=speaking;this.transcript=transcript;this.lost=lost;
         }
-        private synchronized void send(String type,Map<String,Object> fields) {
+        private void send(String type,Map<String,Object> fields) {
             if(closed) return;
             var message=new HashMap<>(fields);
             message.put("type",type);
             message.put("origin","client");
             message.put("timestamp",System.currentTimeMillis()/1000.0);
-            socket.sendText(JSON.writeValueAsString(message),true).orTimeout(2,TimeUnit.SECONDS).join();
+            if(!outbound.offer(JSON.writeValueAsString(message)))throw new IllegalStateException("Voice stream stalled");
         }
         @Override public void onOpen(WebSocket ws){
             socket=ws;
             if(closed){ws.abort();return;}
             send("client.action.interaction_start",Map.of("initial_language_name",language.equals("hi-IN")?"Hindi":"English"));
-            ws.request(1);
+            // Never wait for a network write on a WebSocket callback or under the call lock.
+            writer=Thread.ofVirtual().unstarted(()->writeLoop(ws));
+            writer.start();
+        }
+        private void writeLoop(WebSocket ws){
+            int sent=0;
+            try{
+                while(!closed){
+                    String message=outbound.take();
+                    if(closed)return;
+                    ws.sendText(message,true).get(2,TimeUnit.SECONDS);
+                    if(++sent==1 && !closed){
+                        // The browser SDK sends audio before an optional connected event.
+                        ready.run();
+                        if(!closed)ws.request(1);
+                    }
+                }
+            }catch(Exception failed){
+                if(!closed)lost.run();
+            }finally{
+                LOG.log(System.Logger.Level.DEBUG,"Voice socket writes completed: {0}",sent);
+            }
         }
         void audio(byte[] bytes){
             send("client.media.audio_chunk",Map.of("format","audio/wav","sample_rate",16000,
@@ -95,26 +124,53 @@ public class VoiceAgent {
             if(buffer.length()+part.length()>131072){close();lost.run();return null;}
             buffer.append(part);
             if(last && !closed){
-                var data=JSON.readTree(buffer.toString());
+                var message=buffer.toString();
                 buffer.setLength(0);
-                switch(data.path("type").asString("")){
-                    case "server.system.ping" -> send("client.system.pong",Map.of("event_id",data.path("event_id").asString()));
-                    case "server.action.interaction_connected" -> ready.run();
-                    case "server.event.transcription" -> {
-                        if(!received && "user".equals(data.path("role").asString("")) && data.path("content").isString()){
-                            received=true;
-                            transcript.accept(data.path("content").asString());
+                receive(JSON.readTree(message));
+            }
+            if(!closed)ws.request(1);
+            return null;
+        }
+        @Override public CompletionStage<?> onBinary(WebSocket ws,ByteBuffer part,boolean last){
+            // Some SDK transports carry UTF-8 event envelopes in binary frames.
+            if(binary.size()+part.remaining()>131072){close();lost.run();return null;}
+            byte[] bytes=new byte[part.remaining()];
+            part.get(bytes);
+            binary.writeBytes(bytes);
+            if(last && !closed){
+                byte[] message=binary.toByteArray();
+                binary.reset();
+                if(message.length>0 && message[0]=='{')receive(JSON.readTree(message));
+            }
+            if(!closed)ws.request(1);
+            return null;
+        }
+        private void receive(tools.jackson.databind.JsonNode data){
+            switch(data.path("type").asString("")){
+                case "server.system.ping" -> send("client.system.pong",Map.of("event_id",data.path("event_id").asString()));
+                case "server.event.user_speech_start", "server.event.user_interrupt" -> speaking.run();
+                case "server.event.transcription" -> {
+                    if("user".equals(data.path("role").asString("")) && data.path("content").isString()){
+                        String text=data.path("content").asString().strip();
+                        long now=System.nanoTime();
+                        if(!text.isEmpty() && (!text.equals(previous) || now-previousAt>2_000_000_000L)){
+                            previous=text;
+                            previousAt=now;
+                            transcript.accept(text);
                         }
                     }
-                    case "server.action.interaction_end" -> lost.run();
-                    // Never relay bot text, audio or provider-initiated tools to the application.
                 }
+                case "server.action.interaction_end" -> lost.run();
+                // Never relay bot text, audio or provider-initiated tools to the application.
             }
-            if(!closed) ws.request(1);
-            return null;
         }
         @Override public CompletionStage<?> onClose(WebSocket ws,int code,String reason){if(!closed)lost.run();return null;}
         @Override public void onError(WebSocket ws,Throwable error){if(!closed)lost.run();}
-        void close(){closed=true;if(socket!=null)socket.abort();}
+        void close(){
+            closed=true;
+            outbound.clear();
+            if(writer!=null && writer!=Thread.currentThread())writer.interrupt();
+            if(socket!=null)socket.abort();
+        }
     }
 }

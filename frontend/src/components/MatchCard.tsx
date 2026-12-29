@@ -1,3 +1,4 @@
+import { translate as ui, useLanguage } from '../i18n/locale';
 import { ReadingControls } from '../components/ReadingControls';
 import { useEffect, useRef, useState } from 'react';
 import { InventoryHeading, ItemNotes } from './InventorySummary';
@@ -25,6 +26,7 @@ function getScoreTone(score: number): BadgeTone {
 }
 
 export function MatchCard({ match, requirementId, requirementVersion }: MatchCardProps) {
+  useLanguage();
   const [expanded, setExpanded] = useState(false);
   const [explaining, setExplaining] = useState(false);
   const [explanation, setExplanation] = useState<string | null>(null);
@@ -73,7 +75,7 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
     <Card padded={false} className="overflow-hidden">
       <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr]">
         <div className="sm:h-full">
-          <ListingImage
+          <ListingImage category={listing.category}
             listingId={listing.id}
             hasImage={listing.hasImage}
             alt={listing.material}
@@ -84,29 +86,29 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
 
         <div className="flex min-w-0 flex-col gap-3 p-4 sm:p-5">
           <InventoryHeading item={listing} extra={<>
-            {outsideBudget && <StatusBadge label="Outside budget" tone="warning" />}
+            {outsideBudget && <StatusBadge label={ui("Outside budget")} tone="warning" />}
             <StatusBadge label={`${score}% match`} tone={getScoreTone(score)} />
           </>}/>
-          {match.dateFact && <p className="text-sm text-forest">{match.dateFact}</p>}
+          {match.dateFact && <p className="text-sm text-forest">{ui(match.dateFact)}</p>}
           <DateRange demand start={match.requiredFrom} end={match.requiredBy} />
           <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
             <div>
-              <p className="text-xs text-secondary">Available quantity</p>
+              <p className="text-xs text-secondary">{ui("Available quantity")}</p>
               <p className="font-medium text-ink">
                 {formatQuantity(listing.availableQuantity, listing.unit)}
               </p>
             </div>
             <div>
-              <p className="text-xs text-secondary">Price per unit</p>
+              <p className="text-xs text-secondary">{ui("Price per unit")}</p>
               <p className="font-semibold text-forest">
-                {formatInr(listing.pricePerUnit)} / {listing.unit}
+                {formatInr(listing.pricePerUnit)} / {ui(listing.unit)}
               </p>
             </div>
             <div>
-              <p className="text-xs text-secondary">Distance</p>
+              <p className="text-xs text-secondary">{ui("Distance")}</p>
               <p className="flex items-center gap-1 font-medium text-ink">
                 <MapPin className="h-3.5 w-3.5 shrink-0 text-secondary" aria-hidden="true" />
-                <span>{distanceKnown && distanceKm ? `${distanceKm} km away` : 'Distance unknown'}</span>
+                <span>{distanceKnown && distanceKm ? `${distanceKm} km away` : ui('Distance unknown')}</span>
               </p>
             </div>
           </div>
@@ -119,7 +121,7 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
                 onClick={() => setExpanded((prev) => !prev)}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-forest hover:bg-mint/60 cursor-pointer"
               >
-                <span>{expanded ? 'Hide score breakdown' : 'Show score breakdown'}</span>
+                <span>{expanded ? ui('Hide score breakdown') : ui('Show score breakdown')}</span>
                 {expanded ? (
                   <ChevronUp className="h-4 w-4" aria-hidden="true" />
                 ) : (
@@ -133,7 +135,7 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
                   icon={<Sparkles className="h-4 w-4" />}
                   onClick={() => void handleExplain()}
                 >
-                  Explain match
+                  {ui("Explain match")}
                 </Button>
               )}
             </div>
@@ -141,23 +143,23 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
             <div className="flex flex-wrap gap-2">
               <ItemNotes item={listing}/>
               <ActionLink to={'/businesses/'+listing.businessId}>
-                <Building2 className="h-4 w-4" aria-hidden/>View supplier
+                <Building2 className="h-4 w-4" aria-hidden/>{ui("View supplier")}
               </ActionLink>
-              <ActionLink to={requirementQuery ? `${listingPath}?${requirementQuery}` : listingPath}>View details</ActionLink>
+              <ActionLink to={requirementQuery ? `${listingPath}?${requirementQuery}` : listingPath}>{ui("View details")}</ActionLink>
               <ActionLink variant="primary" to={requirementQuery ? `${listingPath}?offer=1&${requirementQuery}` : `${listingPath}?offer=1`}>
-                Express interest
+                {ui("Express interest")}
               </ActionLink>
             </div>
           </div>
 
           {expanded && (
             <div className="space-y-3 rounded-[10px] border border-border-subtle bg-canvas p-4">
-              {explainError && <InlineAlert tone="error">{explainError}</InlineAlert>}
+              {explainError && <InlineAlert tone="error">{ui(explainError)}</InlineAlert>}
               {explanation && (
                 <div className="rounded-[10px] border border-emerald/30 bg-mint/50 p-3 text-sm text-ink">
                   <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-forest">
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Match explanation</span>
+                    <span>{ui("Match explanation")}</span>
                   </p>
                   <p className="leading-relaxed">{explanation}</p>
                   {requirementId && <ReadingControls source={{kind:'MATCH',id:listing.id,requirementId,
@@ -165,7 +167,7 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
                 </div>
               )}
               <h3 className="text-xs font-semibold uppercase tracking-wide text-secondary">
-                Score factors
+                {ui("Score factors")}
               </h3>
               <ul className="mt-3 divide-y divide-border-subtle text-sm">
                 {factors.map((factor) => (
@@ -174,11 +176,11 @@ export function MatchCard({ match, requirementId, requirementVersion }: MatchCar
                     className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0">
-                      <span className="font-medium text-ink">{factor.label}</span>
-                      <span className="ml-2 text-xs text-secondary">{factor.detail}</span>
+                      <span className="font-medium text-ink">{ui(factor.label)}</span>
+                      <span className="ml-2 text-xs text-secondary">{ui(factor.detail)}</span>
                     </div>
                     <span className="shrink-0 font-medium text-forest">
-                      {factor.included ? `${factor.points} / ${factor.maxPoints}` : 'Omitted'}
+                      {factor.included ? `${factor.points} / ${factor.maxPoints}` : ui('Omitted')}
                     </span>
                   </li>
                 ))}
