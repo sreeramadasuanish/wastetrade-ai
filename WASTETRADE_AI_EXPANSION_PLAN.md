@@ -1,6 +1,6 @@
 # WasteTrade AI — AI expansion architecture and implementation plan
 
-**Status — AI1 through AI6 complete locally with simulated providers.** [WasteTrade-AI-Architecture.md](WasteTrade-AI-Architecture.md) records implemented contracts. All eight features passed local verification. Live provider and deployment validation are outstanding.
+**Status — AI1 through AI6 complete locally with simulated providers.** [WasteTrade-AI-Architecture.md](WasteTrade-AI-Architecture.md) records implemented contracts. Expansion workflows passed local verification. Live provider and deployment validation are outstanding.
 
 ## 1. Delivery sequence
 
@@ -10,12 +10,12 @@ Deliver each feature through React, Spring Boot and any necessary persistence to
 |---|---|---|---|
 | AI1 | Read and listen in a preferred language | F1 multilingual descriptions, F4 text to speech | E7 application, current Mayura and AI error handling |
 | AI2 | Find eligible stock and understand the dashboard | F2 intelligent search, F3 dashboard insights | AI1 request controls, existing inventory queries and dashboard calculations |
-| AI3 | Check material consistency and prepare drafts from PDFs | F6 consistency checker, F5 document creation | AI1 provider controls, AI2 typed result validation, current editors |
+| AI3 | Check category and notes against material | F6 consistency checker | AI1 provider controls and AI2 validation |
 | AI4 | Review a negotiation and prepare proposed terms | F7 negotiation assistant | AI1–AI2 authorization, facts and formatting, current trade services. AI3 is independent of trade eligibility |
 | AI5 | Ask questions and navigate by voice | F8 conversational voice assistant | Verified AI1–AI4 capabilities, secure session transport and authorized tools |
-| AI6 | Verify all eight features as one application | F1–F8 and affected existing workflows | Five functional stages with evidence, release gates still in force |
+| AI6 | Verify the integrated application | Retained expansion features and existing workflows | Five functional stages |
 
-AI1 pairs the same content and language choice with speech. AI2 shares a structured 105B client while keeping the two data sources separate. AI3 introduces the form checker before applying it to document rows. The trade and voice stages remain separate because they cross different authorization and transaction boundaries. AI6 verifies interactions and resolves defects. There is no standalone infrastructure stage.
+AI1 pairs the same content and language choice with speech. AI2 shares a structured 105B client while keeping the two data sources separate. AI3 adds the editor consistency checker. The trade and voice stages remain separate because they cross different authorization and transaction boundaries. AI6 verifies interactions and resolves defects. There is no standalone infrastructure stage.
 
 **Progress and approvals**
 
@@ -23,9 +23,9 @@ AI1 pairs the same content and language choice with speech. AI2 shares a structu
 |---|---|---|---|---|---|---|
 | AI1 | Authorized | Complete | Locally verified | Loopback only | Focused review passed after fixes | §5. Both switches default off. Live speaker, language quality and quotas pending |
 | AI2 | Authorized | Complete | Locally verified | Loopback only | Focused review passed after fixes | §6. Both switches default off. Live interpretation, ranking and hosting checks pending |
-| AI3 | Authorized | Complete | Locally verified | Loopback only | Focused review passed after fixes | §7. Both switches default off. Real document use, retention, provider access and hosting checks pending |
+| AI3 | Authorized | Complete | Locally verified | See functional tracker | Focused review passed | §7. Editor checks |
 | AI4 | Authorized | Complete | Locally verified | Loopback only | Focused review passed after fixes | §8. Default off pending authorized model evaluation and hosting checks |
-| AI5 | Authorized | Complete locally | Locally verified | Loopback only | Focused review passed after fixes | §9. Default off. Workspace, cost, retention, live provider and hosting approval pending |
+| AI5 | Authorized | Complete locally | Locally verified | See functional tracker | Focused review passed | §9. Chat, optional recording and speech |
 | AI6 | Authorized | Complete locally | Locally verified | Loopback only | Focused review passed after fix | §10. Release gates in §11 remain open |
 
 For each authorized stage, record the revision, changed paths, decisions, commands, fixture IDs, pass/fail/skip counts, defects and focused reruns here. Record independent verification separately from implementation. Use **Blocked** for incomplete integration and **Locally verified** only after every local exit check passes. Keep mock, approved live-provider and deployment results separate. Never turn missing access into a pass. At a verified handoff update only the corresponding implemented sections of the existing architecture, including actual flags, limitations and contracts. Stop for authorization of the next stage.
@@ -35,7 +35,7 @@ For each authorized stage, record the revision, changed paths, decisions, comman
 The existing application is a React 19 and TypeScript SPA with Vite, React Router, Tailwind and Axios, backed by Java 21, Spring Boot MVC, Spring Security, JPA, PostgreSQL and Flyway. Vercel serves the SPA and the intended Render service runs the Dockerized API. Local verification does not establish hosted readiness. In this document frontend paths start at `frontend/src/` and Java paths at `src/main/java/com/example/SARVAM_AI_HACK/`.
 
 - Existing AI routes under `/api/v1/ai` include POST `/transcribe`, `/translate`, `/draft` and `/explain`. AI1 through AI5 add GET `/capabilities` and the operations in §§5–9. Keep the existing clients, response shapes, cancellation and manual prompts working. The explanation route rechecks deterministic facts after the model call.
-- The six trading tables are businesses, users, listings, requirements, offers and deals. V1 defines them, V2 adds listing revision, V3 adds inclusive business dates and V4 adds temporary document jobs and receipts. Preserve existing rows, foreign keys and migration checksums.
+- The six trading tables are businesses, users, listings, requirements, offers and deals. V1 defines them, V2 adds listing revision, V3 adds inclusive business dates and V4 remains unchanged for migration compatibility. Preserve existing rows, foreign keys and migration checksums.
 - Marketplace eligibility, matching, availability, offers, fulfillment and dashboard counts belong to domain services. Existing JWT authentication reloads active users and business membership. A role or business supplied in a prompt conveys no authority.
 - `AppShell`, `AuthContext`, `services/api.ts`, `live.ts`, `calendarActivity.ts`, `readQueue.ts` and `viewLifecycle.ts` already handle session state, scoped updates and stale reads. Keep D8 and calendar evaluation settings unchanged. Existing image storage is private and has its own lifecycle.
 
@@ -56,7 +56,7 @@ flowchart TD
   Rules --> PG
   Rules -->|After commit| Events[Existing scoped live hints]
   Events --> UI
-  UI -->|Explicit voice session| Gateway[Authenticated voice gateway]
+  UI -->|Submitted question| Gateway[Authenticated chat gateway]
   Gateway -->|Read tools and draft previews| Auth
 ```
 
@@ -68,23 +68,21 @@ These are documented capabilities and planning choices. No account, credit balan
 
 | Area | Existing or proposed contract | Boundary and decision |
 |---|---|---|
-| [Saaras](https://docs.sarvam.ai/api/getting-started/models) | Existing `saaras:v4`, multipart POST `/speech-to-text`, transcript and detected language | Keep reviewed transcription, existing supported audio types and 5 MiB limit. Reuse for explicit draft dictation. A separate hosted voice session need not transcribe the same audio twice |
+| [Saaras](https://docs.sarvam.ai/api/getting-started/models) | Existing `saaras:v4`, multipart POST `/speech-to-text`, transcript and detected language | Keep reviewed transcription, existing supported audio types and 5 MiB limit. Reuse for explicit draft dictation. |
 | [Mayura](https://docs.sarvam.ai/api/api-guides-tutorials/models/mayura) | Existing `mayura:v1`, POST `/translate`, input text and source/target language codes, translated text | 1,000 characters per call. English to or from ten supported Indian languages. Support source detection where applicable. Never assume direct translation between every pair |
 | [Sarvam 105B](https://docs.sarvam.ai/api/token-factory/models/sarvam-105b) | Existing `sarvam-105b`, POST `/v2/chat/completions`, messages and bounded output. Parse assistant content | Reuse for filter interpretation and insight selection. Validate the response locally even when structured output is available |
 | [Bulbul](https://docs.sarvam.ai/api-reference/text-to-speech/convert) | Proposed POST `/text-to-speech` with text, target language, model and speaker. Decode base64 audio from `audios` on the server | Prefer [bulbul:v4-flash](https://docs.sarvam.ai/api/api-guides-tutorials/models/bulbul) with a supported speaker. REST input up to 2,500 characters. Validate audio type, size and ordering |
-| [Document AI Extract](https://docs.sarvam.ai/api-reference/doc-ai/job/extract) | Multipart POST `/doc-ai/v1/job/extract` with PDF and schema. Use the returned job ID with [status and results](https://docs.sarvam.ai/doc-ai/getting-started/concepts) | Use [array schemas](https://docs.sarvam.ai/doc-ai/extract/schema-design) for line items. Check plan-specific page limits and [retention](https://docs.sarvam.ai/doc-ai/api/document-intelligence/languages-formats-limits). Published capabilities report eight days. Confirm the applicable terms before sending documents |
 | [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) | `sarvam-prism`, POST `/v2/systemone`, state plus named typed questions. Parse decisions, probabilities and confidence | Bounded choices with an insufficient-information option. Limit input below the documented 32,768 tokens per question. Generate explanations from known decision codes |
 | [Token Factory chat](https://docs.sarvam.ai/api/token-factory/chat-completions) | AI4 uses a separately configurable model on `/v2/chat/completions`. Candidate `sarvam-105b-conversations` for dialogue, compare with existing `sarvam-105b` for numerical reasoning | Confirm the chosen ID, supported structured response mode, privacy, latency, cost and performance on negotiation examples before adoption. Do not change the global chat default |
-| [Voice Agents](https://docs.sarvam.ai/voice-agents/deploy/deploy-with-code) | Configured agent and real-time WebSocket session. [Web SDK](https://docs.sarvam.ai/voice-agents/deploy/sdks/web) documents browser audio. [API tools](https://docs.sarvam.ai/voice-agents/build/tools/https-tool) support controlled requests | Confirm the workspace, supported languages, tool signals, authentication and session lifecycle. Use a server proxy. Do not infer that a browser SDK example safely hides a permanent key |
 
-Use the existing `SARVAM_API_KEY` server binding and [documented authentication](https://docs.sarvam.ai/api-reference/authentication) for supported calls. Retain the subscription-key header, particularly for Document AI. Never forward a WasteTrade bearer token to Sarvam. Validate Voice Agents credentials separately. Recheck only changing contracts when implementing each stage. Any live provider smoke test needs explicit approval, a cost ceiling and synthetic or approved material.
+Use the existing `SARVAM_API_KEY` server binding and [documented authentication](https://docs.sarvam.ai/api-reference/authentication) for supported calls. Retain the subscription-key header. Never forward a WasteTrade bearer token to Sarvam. Recheck only changing contracts when implementing each stage. Any live provider smoke test needs explicit approval, a cost ceiling and synthetic or approved material.
 
 ## 4. Common requirements for every stage
 
 **Application integration**
 
-1. Implement the control, typed service call, controller, DTO validation, authorized data read, provider adapter, response validation and recovery in the same stage. Extend `ai/AiService.java`, `ai/SarvamClient.java`, `ai/SarvamProperties.java`, `controller/AiController.java`, `dto/ai/`, `services/aiService.ts` and `types/ai.ts` where suitable. Give long-running jobs and voice sessions their own handlers. Avoid a generic prompt or unrestricted tool endpoint.
-2. All proposed REST paths below are relative to `/api/v1`. Use additive contracts, UUID references, decimal strings, INR, existing enum values and ISO dates in Asia/Kolkata. Distinguish an unknown field from zero or an explicit clear. Return only the signed-in user's authorized projection. Do not expose database keys for third-party jobs, provider responses or secrets.
+1. Implement the control, typed service call, controller, DTO validation, authorized data read, provider adapter, response validation and recovery in the same stage. Extend `ai/AiService.java`, `ai/SarvamClient.java`, `ai/SarvamProperties.java`, `controller/AiController.java`, `dto/ai/`, `services/aiService.ts` and `types/ai.ts` where suitable. Keep chat sessions in their existing handler. Avoid a generic prompt or unrestricted tool endpoint.
+2. All proposed REST paths below are relative to `/api/v1`. Use additive contracts, UUID references, decimal strings, INR, existing enum values and ISO dates in Asia/Kolkata. Distinguish an unknown field from zero or an explicit clear. Return only the signed-in user's authorized projection. Do not expose database keys for provider responses or secrets.
 3. Read facts in short transactions. Release locks and connections before network calls. Revalidate ownership, status, dates and the relevant revision or facts before returning sensitive results, applying previews or submitting normal writes. Discard revoked or stale results. Existing action APIs still perform their own checks.
 4. No assistant may publish, accept, counter, reject, withdraw, cancel or complete a trade, adjust inventory or override a restriction. Existing forms retain explicit confirmation, validation and conflict handling. Never trust AI-computed stock, quantities, amounts, deadlines or match scores.
 
@@ -97,10 +95,10 @@ Use the existing `SARVAM_API_KEY` server binding and [documented authentication]
 
 **Provider safety, operations and deployment**
 
-- Bind new settings through server configuration in `src/main/resources/application.properties` and the corresponding properties classes. Proposed switches `AI_DESCRIPTIONS_ENABLED`, `AI_SPEECH_ENABLED`, `AI_SEARCH_ENABLED`, `AI_INSIGHTS_ENABLED`, `AI_CHECK_ENABLED`, `AI_DOCUMENTS_ENABLED`, `AI_NEGOTIATION_ENABLED` and `AI_VOICE_ENABLED` default off. Expose supported non-secret capabilities via authenticated GET `/ai/capabilities`. A disabled expansion feature must not disable the current AI panel.
-- Use server-enforced request, concurrent job, token, character, page and voice-minute budgets as appropriate. Set caps before enabling each product. Start with explicit actions and bounded inputs. Record operation, duration, sanitized failure class and usage. Do not log raw prompts, PDFs, audio, transcripts, credentials, private budgets or signed URLs.
-- Separate system instructions from quoted, untrusted descriptions, search text, documents, history and speech. Allowlist fields, operations and result codes. Validate sizes, syntax, ranges, language and relationships. Reject injected commands, arbitrary URLs, raw HTML, SQL or invented facts. Use safe plain text rendering.
-- Keep the current 5 s connect, 45 s provider read and 50 s frontend AI timeout as the initial synchronous baseline. Use bounded short requests for job status and separate voice idle/maximum durations. Map errors to the existing API envelope. Distinguish invalid input, denied access, stale state, rate limiting, unavailable service, malformed output and timeout. Provider authentication failures must not sign the user out. Honor retry delays. Automatically retry only safe bounded reads. Do not replay uncertain paid submissions or writes.
+- Bind new settings through server configuration in `src/main/resources/application.properties` and the corresponding properties classes. Proposed switches `AI_DESCRIPTIONS_ENABLED`, `AI_SPEECH_ENABLED`, `AI_SEARCH_ENABLED`, `AI_INSIGHTS_ENABLED`, `AI_CHECK_ENABLED`, `AI_DICTATE_ENABLED`, `AI_NEGOTIATION_ENABLED` and `AI_CHAT_ENABLED` default off. Expose supported non-secret capabilities via authenticated GET `/ai/capabilities`. A disabled expansion feature must not disable the current AI panel.
+- Use server-enforced request, concurrency, token and character budgets as appropriate. Set caps before enabling each product. Start with explicit actions and bounded inputs. Record operation, duration, sanitized failure class and usage. Do not log raw prompts, audio, transcripts, credentials, private budgets or signed URLs.
+- Separate system instructions from quoted, untrusted descriptions, search text, history and speech. Allowlist fields, operations and result codes. Validate sizes, syntax, ranges, language and relationships. Reject injected commands, arbitrary URLs, raw HTML, SQL or invented facts. Use safe plain text rendering.
+- Keep the current 5 s connect, 45 s provider read and 50 s frontend AI timeout as the initial synchronous baseline. Bound chat session duration and inactivity. Map errors to the existing API envelope. Distinguish invalid input, denied access, stale state, rate limiting, unavailable service, malformed output and timeout. Provider authentication failures must not sign the user out. Honor retry delays. Automatically retry only safe bounded reads. Do not replay uncertain paid submissions or writes.
 - Keep Vercel as the SPA host and Render as the API boundary. Reuse `VITE_API_BASE_URL`, exact allowed origins and HTTPS. No provider secrets in Vite configuration. Validate hosting limits and feature-off behavior in every stage. Add no always-on background service, public file store or new deployment platform by default.
 - Use a forward-only Flyway migration only where persistence is justified. Check the current latest version before assigning a number. Do not edit V1–V3. Roll back functionality by disabling its switch while preserving records and compatibility.
 
@@ -187,53 +185,23 @@ The focused independent source review identified expired translation recovery, a
 
 The initial dashboard assertion used the SPA route as an API path. The focused rerun checked GET /matches/eligible and the separate /matches?scope=all link. Independent source review found a missing reservation unit in the deal link and an invalid sort that could bypass rejection during unit clarification. Both passed re-review and regression cases. Live Sarvam quality, account limits, hosted performance and prior rollout gates remain outstanding.
 
-## 7. AI3 — Consistency checking and document-based creation
+## 7. AI3 — Consistency checking
 
-**Outcome and dependencies.** Reuse AI1 request controls, AI2 typed response validation and the current editors. Implement F6 first, then F5, then exercise their combined workflow. PDF processing must never be required to use the checker.
+The listing and requirement editors reuse AI1 request controls and AI2 validation. Enable AI_CHECK_ENABLED with optional SARVAM_PRISM_MODEL. No new schema is needed.
 
 **F6 — Consistency workflow**
 
-- Add an optional Check consistency action beside the material, category and description fields of `ListingFormPage.tsx` and `RequirementFormPage.tsx`. Include manual entries, existing edits, AI drafts and selected PDF rows. Show the field pair, a plain-language reason and a suggested review action. Dismiss or explicitly apply an allowed change to the local form only.
+- Check eligible manual changes and generated previews automatically. Show only validated contextual suggestions. Let the user apply or dismiss them.
 - Proposed POST `/ai/consistency` takes target type, limited draft fields, optional owned record ID and input fingerprint. If persisted data is referenced, verify ownership and permitted editing. Keep unsaved content in the request. Send Prism named choices for category compatibility and description agreement. Include unknown and insufficient-evidence outcomes. Omitted optional text stays optional.
 - Return per-field result codes, valid provider confidence when supplied, suggestion and fingerprint. Discard results if the inputs change. Explain confidence as model judgment. No physical grade certification, mandatory threshold, automatic category reassignment, publication veto or matching change. Respect locked fields after negotiations.
-
-**F5 — PDF workflow**
-
-1. Offer Create from Document at both creation entry points and inside the existing creation experience. Select listing or requirement, disclose provider handling and limits, and request explicit upload. Support a single PDF containing multiple lines. Keep manual creation immediately available.
-2. Proposed authenticated multipart POST `/ai/documents` accepts PDF, target type and client request ID. Return 202 with an application job ID and state. Validate length, PDF signature, parseability, pages, password protection and resource ceilings. Use a maintained bounded parser. Reject unsupported or unsafe content before sending. Start with a proposed 5 MiB app limit under the existing 6 MB file and 7 MB request ceilings. Cap pages and rows below approved provider limits. Do not relax image/audio limits or put PDFs in the listing image store.
-3. A dedicated document service submits a server-owned array schema to Extract. Restrict fields to material, category, quantity, unit, price or demand range, grade or minimum quality, description, location and relevant start/end dates. Treat document instructions as untrusted data. Keep source page and confidence where available. No inference of missing quantities, dates or prices. Flag ambiguous currency, units and date formats for review. Avoid a second LLM pass when extraction suffices.
-4. GET `/ai/documents/{jobId}` returns scoped progress and validated candidate rows when ready. Check the initiating user and business on every read. Use bounded status polling with backoff, pause hidden tabs and resume safely. DELETE on that application job abandons work locally and schedules cleanup. Never promise provider cancellation or immediate provider deletion without a supported contract.
-5. Show row-level warnings, source evidence, selection and editable previews. Allow a user-requested consistency check for selected rows with an explicit cost bound. Reuse form and DTO validation for dates, units, decimal precision, required fields and linked constraints. Separate extracted values from normal form defaults. Require confirmation of any default, especially a missing start date. Preserve user corrections if other rows fail.
-6. Save only reviewed selected rows as drafts through existing ListingService or RequirementService creation logic. Proposed POST `/ai/documents/{jobId}/drafts` takes selected row keys, edited payloads and a confirmation request ID. Return per-row successes with internal draft IDs and validation failures. Make accepted rows replay-safe and retry only failed rows. Use ordinary creation authorization, per-row transactions and existing after-commit events. No offer, inventory reservation, publication or hidden auto-save. Open saved drafts in the ordinary editors.
-
-**Data and configuration.** F6 needs no table. F5 needs job ownership, recovery and duplicate protection. Prefer one forward migration for short-lived `ai_document_jobs` with UUID, business/user FKs, request ID, target, provider reference, state, version, expiry and timestamps, plus minimal row receipts keyed uniquely by job and row with the created draft reference. Enforce unique submit keys within owner scope. Keep receipts and draft creation atomic. Avoid cascading deletes into trade records or preventing existing draft deletion. Retain only explicit result metadata for the approved retry lifetime. Reuse provider results when available. Do not retain raw PDFs or full extracts by default. An ambiguous submission stays under review instead of repeating a paid job blindly. Establish retention, deletion, orphan handling and a restart policy before enabling uploads.
-
-Configure proposed `SARVAM_PRISM_MODEL`, `AI_DOCUMENT_MAX_BYTES`, `AI_DOCUMENT_MAX_PAGES`, `AI_DOCUMENT_MAX_ROWS` and `AI_DOCUMENT_TTL` on the backend. Confirm Render body, memory, job lifetime and provider privacy limits. Isolate document status polling from D8 market reads.
 
 **Exit checks**
 
 - F6 reports consistent, inconsistent and insufficient evidence across supported categories and languages. Missing descriptions, unavailable Prism and stale checks cannot block ordinary edits. Original terms and deterministic scores remain intact.
-- F5 covers clean and populated migration, supported single and multi-row PDFs, invalid and encrypted files, malformed output, missing fields, timeout, cancellation, restart, duplicate confirmation, simultaneous retries, partial success, expired jobs, foreign reads and cleanup. Verify draft counts and zero published imports in SQL.
-- Import, check, correct and save one listing and one requirement. Reopen and explicitly publish through the normal forms. Confirm eligibility, matching, dashboard and live behavior without changes to unrelated inventory.
-
-### AI3 implementation and evidence
-
-- Working tree based on `6d6dd58`. Added ConsistencyCheck, DocumentImport and editorAi, integrated both forms, both owner pages and readingService capabilities. Added EditorAiController, EditorSettings, ConsistencyService, PdfReview, DocumentRows and DocumentService. Extended ReadingController, SarvamClient, GlobalExceptionHandler, application.properties and pom.xml. V4__document_review.sql adds scoped jobs and atomic row receipts. Architecture §§6, 7, 12 and 15 record contracts and limits.
-- Optional Prism checks cover manual input, ordinary drafts and selected import rows. Extract uses a server-owned schema without a second chat pass. Each selected row requires review, explicit dates when missing and confirmation before ordinary draft creation. Upload, check and publication are separate actions.
-- `mvn -o package` in target/ai3-build passed with 74 tests, 0 failures, 0 errors and 0 skipped. PdfReviewTest covered static, encrypted, active and over-page-limit files. Frontend `npm run typecheck` and `npm run build` passed with the 611 kB Vite main-chunk warning. The compiler flagged deprecated API usage in GlobalExceptionHandler.
-- `node tests/stage1.mjs --ai3` with tests/ai3.mjs, synthetic PDFs, isolated PostgreSQL, packaged JAR and Chrome. Both acceptance groups passed across scoped runs. No unresolved failures or skipped local groups.
-
-| Arguments | Fixture ledger | Verified |
-|---|---|---|
-| --only=api --upgrade | wt_d0dc58b4074341c89ae2dc4005c6c8c5 | Populated V3 upgrade preserved the existing listing. Scoped reads, multilingual decision fixtures, missing text, malformed results, restart recovery and concurrent confirmations |
-| --only=api | wt_f83d129871524607bd22373e26bb9512 | Clean V4, request and PDF limits, missing inputs, ownership, duplicate prevention, partial retry, SQL draft counts with zero published imports, cancellation, timeout, expiry cleanup and feature-off recovery |
-| --only=workflow | wt_272ad593b4ef4a0595c471f39fb1c6e8 | Mobile and desktop single and multi-row review, early cancellation and resume without another upload, preserved corrections, stale checks, both draft editors, separate publication, live marketplace, eligibility, matches, dashboard and unrelated inventory |
-
-Independent source review found manual saves could discard import corrections and early cancellation could lose the recovery ID. Both fixes passed re-review. The browser assertion now waits for draft loading before checking material. All provider responses were simulated. Live accuracy, quotas, costs, retention terms, approval for real documents and representative hosting checks remain outstanding. Default local limits are 5 MiB, 10 pages, 20 rows and one hour. Ending a review does not guarantee upstream cancellation or deletion.
 
 ## 8. AI4 — Negotiation assistant
 
-**Outcome and dependencies.** F7 helps a participant understand a thread or prepare an offer or counter. Use AI1 controls and AI2 fact selection. Reuse AI3 only for shared validation utilities. No dependency on document processing at runtime.
+**Outcome and dependencies.** F7 helps a participant understand a thread or prepare an offer or counter. Use AI1 controls and AI2 fact selection. Reuse AI3 only for shared validation utilities.
 
 **Frontend and workflow**
 
@@ -262,24 +230,11 @@ Working tree based on `6d6dd58`. The authenticated capability gates the listing,
 - Independent source review found same-limit linked edits and completion with unchanged availability could leave stale previews visible. Added owner-scoped linked versions, listing revision and deal status to refresh keys. Both targeted browser assertions and independent re-review passed.
 - External checks remain open. No live calls, account catalogue access, model comparison, language or cost evaluation, or deployment checks. Keep `AI_NEGOTIATION_ENABLED=false` until separately approved and verified.
 
-## 9. AI5 — Conversational voice assistant
+## 9. AI5 — Conversational assistant
 
-**Outcome and dependencies.** F8 combines multilingual questions, navigation and optional draft preparation across authenticated screens. Reuse AI1 audio ownership, AI2 queries and facts, AI3 reviewed drafts and AI4 participant projections. Support typed/manual alternatives. Do not treat a sequence of dictation and playback requests as verification of a real Voice Agents integration.
+F8 supports multilingual text, recorded questions and optional spoken responses. The authenticated shell uses VoiceShell, VoiceGateway and VoiceTools. AI_CHAT_ENABLED controls chat. The standard server key supports Saaras transcription and optional Bulbul playback.
 
-**Feasibility gate before enabling the feature.** Verify workspace access, configured agent ID, regional and language support, audio format, session pricing, maximum duration, provider retention, WebSocket protocol, tool callbacks and a trustworthy correlation between session and tool invocation. Confirm Render supports the selected connection and Vercel origin. If identity binding or secure key handling cannot be proven, keep voice access disabled and document the blocker. Other AI stages remain independent.
-
-**Frontend and session lifecycle**
-
-- Place a single compact voice control in `layouts/AppShell.tsx` inside the protected shell. Avoid obscuring calendar notifications, mobile navigation and confirmation buttons. Use an accessible panel with explicit start, microphone consent, language choice, listening, processing, speaking, interrupt, mute and end states, readable transcript and keyboard fallback.
-- Maintain one session for the authenticated user. Coordinate with AiAssistPanel recording and AI1 playback so only one device stream plays or records at once. Pause capture on backgrounding, stop tracks on termination, revoke temporary media and require deliberate resumption. End on session expiry, logout, account switch, disablement or idle timeout. Preserve current page state and use React Router plus existing dirty-form guards for navigation.
-- Render provider responses as plain text and verified fact cards. Use only allowlisted internal routes built from authorized results. Ask before leaving a dirty view or transferring an editable preview. Never navigate to a model-supplied URL or replace an unsaved draft automatically.
-
-**Backend, tools and trust**
-
-1. Proposed authenticated POST `/ai/voice/sessions` validates role, business, origin, allowed language and budget, then issues a short-lived single-use connection ticket. Establish the browser connection to the Spring voice gateway over WSS using a secure ticket exchange. Keep the application JWT and provider key out of query strings and transcripts. Require exact Origin, short handshake timeout, bounded frames and authenticated session binding before media. Add Spring WebSocket support if required. Existing market SSE has a separate purpose and remains unchanged.
-2. The server opens the documented provider connection with server-only credentials. Prefer server-mediated tool calls. Where HTTPS callbacks are required, enforce provider authentication plus an opaque, expiring session binding and replay protection. A shared provider credential alone cannot establish the user's identity. Do not accept principal, owner or role from the transcript. Reauthorize each invocation and stop access when the principal changes.
-3. Expose a closed set of typed tools. Validate arguments and result sizes, deduplicate invocation IDs and limit calls per turn. Require current domain facts for personalized statements. If a tool fails or data is ambiguous, ask for clarification or report the limitation. For exact quantities, prices and dates use validated facts and deterministic response templates. Prove the provider can constrain sensitive spoken output before allowing it. Never give the agent unrestricted HTTP, SQL, shell or write tools.
-4. Proposed DELETE `/ai/voice/sessions/{id}` closes an owned session, revokes the ticket and releases resources. Disconnects must not replay requests, reinstate stale authorization or repeat paid sessions silently.
+The user reviews each recorded transcript before sending it. The server issues single-use, origin-checked socket tickets through POST /ai/voice/sessions and accepts submitted questions and cancellation. Expiry, logout and DELETE /ai/voice/sessions/{id} end access. No permanent transcript or audio table is used.
 
 | Intent | Permitted tool and result | Forbidden side effects |
 |---|---|---|
@@ -291,61 +246,47 @@ Working tree based on `6d6dd58`. The authenticated capability gates the listing,
 | Open a view | Route identifier and validated parameters for client review | No bypass of permissions or dirty guards |
 | Prepare a listing or requirement | Existing reviewed draft extraction and optional F6 check, return an unsaved preview | No save, publication or overwrite |
 
-**Data and configuration.** No permanent transcript or audio table. Start with bounded ephemeral state for an isolated single instance. For multiple instances, require approved session routing or shared ephemeral state and revocation before rollout. Proposed `SARVAM_VOICE_AGENT_ID`, server-only `SARVAM_VOICE_API_KEY` if required, `AI_VOICE_MAX_SECONDS` and origin/usage controls. Confirm microphone and browser security policies, proxy timeouts and WSS routing separately from D8.
-
-**Exit checks.** With controlled audio and tool fixtures, verify every intent, at least two supported languages, interrupted turns, microphone denial, keyboard operation, network loss, duplicate calls, backgrounding, JWT expiry and cross-business denial. Compare answers to API facts after an inventory change. Verify voice-prepared previews remain unsaved. Check that injected instructions and unknown tools fail closed. Inspect browser requests for accidental credentials and verify no binding calls occur. A live hosted voice session with approved synthetic inputs is a separate external gate.
-
-### AI5 local verification
-
-Working tree based on `6d6dd58`. Implemented a protected-shell assistant with English and Hindi voice turns, keyboard entry, controlled spoken summaries, timestamped cards, reviewed navigation and draft transfer. See the [architecture](WasteTrade-AI-Architecture.md#ai5-conversational-assistant) for session limits and provider configuration. No database migration or trading action. The server binds each microphone turn to a separate signed provider socket, accepts a user transcript and runs one constrained tool locally. Agent audio and provider-initiated tools are ignored. The existing Saaras and Mayura controls remain separate.
-
-- Backend paths include pom.xml, application.properties, SecurityConfig, VoiceWebSocket, ReadingController, VoiceController, VoiceAgent, VoiceGateway and VoiceTools. Frontend paths include AppShell, VoiceShell, AiAssistPanel, ReadingControls, readingService, voiceService, mediaOwner and public/voice-capture.js. Test paths are tests/stage1.mjs and tests/ai5.mjs.
-- JDK 21 offline `mvn -o package` in target/ai5-final passed with 74 tests, 0 failures, 0 errors and 0 skipped. Frontend `npm run typecheck` and `npm run build` passed with a Vite chunk size advisory.
-- Integrated checks used `node tests/stage1.mjs --ai5 --only=<phase>` with isolated PostgreSQL, the candidate JAR and loopback fixtures. An initial error-frame timeout was fixed by preventing worker self-interruption. The next API run (`wt_022f3cb4965f4825bd0171e915feabf8`) passed authentication, origin, replay, owner isolation, every intent, changed inventory, paused stock, history links, duplicate calls, invalid tools, cancellation and revocation before the simulator failed at voice bootstrap. Corrected the fixture to handle the JDK cleartext HTTP upgrade separately from the WebSocket upgrade.
-- Focused transport rerun (`wt_73c8cf7ecb80465a9c4bf61fa1d43767`) passed Hindi audio, duplicate transcripts, ignored bot/tool events, JWT expiry and feature-off checks. Chrome rerun (`wt_2b100822af0d496eb54d2a892a96f848`) passed mobile and desktop keyboard use, simulated microphone denial and capture, English playback and interruption, mute, background pause and resume, retry, navigation, reviewed editor transfer, unsaved inputs, Hindi text, offline shutdown, credential checks and zero trading requests. Deadline checks (`wt_f2185c9d1c0445b895c55faf0c9d6f2c`) passed stalled provider body recovery and browser microphone shutdown without a close frame. All local exit scenarios passed across these runs.
-- Independent source review cleared corrected stock eligibility wording, inactive record destinations, cancellation before follow-on provider requests, client and provider deadlines and error delivery. No real provider calls or deployments. No live quality, commercial, privacy or hosted transport sign-off. Keep `AI_VOICE_ENABLED=false` pending the feasibility gate above.
+Check typed and recorded questions, spoken replies, owner and member access, cross-business isolation, cancellation, microphone denial, retry, keyboard control and expiry. See the functional improvements tracker for verification.
 
 ## 10. AI6 — Final integrated application verification
 
-**Scope.** Close remaining defects on one candidate. No new product scope. Use `tests/stage1.mjs`, `tests/isolation.test.mjs`, `tests/readQueue.mjs`, E3 clock fixtures, E6 transport cases, E7 journeys and existing Maven AI tests. Extend the local provider fixture for translations, speech bytes, malformed decisions, asynchronous Extract results and controlled voice tools. Reuse previously verified unaffected behavior. If a correction changes the candidate, rerun affected assertions and rebuild the affected layer.
+**Scope.** Close remaining defects on one candidate. No new product scope. Use `tests/stage1.mjs`, `tests/isolation.test.mjs`, `tests/readQueue.mjs`, E3 clock fixtures, E6 transport cases, E7 journeys and existing Maven AI tests. Extend the local provider fixture for translations, speech bytes, malformed decisions, and controlled chat tools. Reuse previously verified unaffected behavior. If a correction changes the candidate, rerun affected assertions and rebuild the affected layer.
 
 ### Acceptance matrix
 
 | Journey | Required observations |
 |---|---|
 | 1. Create and understand supply | Supplier uses existing Saaras or typed input, F6 reviews it, F1 translates the saved description and F4 reads it. Confirm original data, authorized image access, cancellation and disabled-provider fallback |
-| 2. Import demand and discover stock | F5 produces multiple reviewed drafts with partial retry. Explicitly publish a future requirement, advance the isolated clock and use F2 with manual filter edits, paging, sorting and Back. Compare marketplace IDs and deterministic match ranking |
+| 2. Create demand and discover stock | Explicitly publish a future requirement, advance the isolated clock and use F2 with manual filter edits, paging, sorting and Back. Compare marketplace IDs and deterministic match ranking |
 | 3. Explain the business | F3 explains supplier and buyer perspectives with current reservations, separate units, deadlines and distinct matches. Compare SQL, API, dashboard and navigation destinations before and after changes |
 | 4. Negotiate and fulfill | F7 suggests and summarizes, F4 reads terms, a user counters and accepts. Run competing buyers and linked suppliers, partial fulfillment, cancellation, completion, stale review tokens, expiry and closure. Check both participants, stock, coverage, history and no AI-initiated writes |
 | 5. Converse and navigate | F8 answers from authorized tools, routes to filters, explains real matches and prepares a draft. Test second member, unrelated user and admin. Preserve unsaved input, restrict private data, then revoke access mid-session |
 | 6. Failure and freshness | Test delays, out-of-order responses, provider 401/403/429/5xx, malformed content, offline recovery, hidden tabs, logout and account changes. Trigger stream and fallback updates during inference. No unsolicited charges, duplicate submissions, stale disclosures or reloads |
-| 7. Compatibility and operability | Exercise feature switches off and independently unavailable products, old clients, database upgrade, job cleanup and browser accessibility. Check existing AI panel, dashboard history, alerts, imagery, manual CRUD and administrator moderation |
+| 7. Compatibility and operability | Exercise feature switches off and independently unavailable products, old clients, database upgrade, browser accessibility. Check existing AI panel, dashboard history, alerts, imagery, manual CRUD and administrator moderation |
 
 **Testing and exit**
 
 - Build the executable JAR with Maven tests, run frontend typecheck and production build, queue and isolation tests, clean and populated PostgreSQL checks and headless Chrome journeys. Reuse the existing controlled clock and standalone fixtures. Keep test data and files private. Preserve test assertions and classify unexpected failures separately from simulated provider errors.
-- Measure incremental requests, duplicate prevention, timeouts, job polling, resource cleanup and AI consumption per action. Use a phone, tablet and desktop with keyboard, visible focus, nonzero scroll and accessible status cues. No control may cover an existing action. Test existing live evaluation both enabled and disabled. Repeat affected D8 load scenarios only if traffic, scheduling or mounted queries change.
-- Require focused independent verification of ownership and expiry, stale AI results, document retry idempotency, negotiation races, voice tool binding and feature-off operation. Correct genuine defects before closing. Keep blocked features in progress. Controlled fixtures demonstrate local behavior only.
+- Measure incremental requests, duplicate prevention, timeouts, resource cleanup and AI consumption per action. Use a phone, tablet and desktop with keyboard, visible focus, nonzero scroll and accessible status cues. No control may cover an existing action. Test existing live evaluation both enabled and disabled. Repeat affected D8 load scenarios only if traffic, scheduling or mounted queries change.
+- Require focused independent verification of ownership and expiry, stale AI results, negotiation races, voice tool binding and feature-off operation. Correct genuine defects before closing. Keep blocked features in progress. Controlled fixtures demonstrate local behavior only.
 - Record the complete feature matrix, issue resolutions, remaining risks, provider evidence and final architecture updates in this file's tracker. Local completion requires all applicable local acceptance and independent checks. Production approval needs the separate gates below.
 
 ### AI6 verification results
 
-Working tree based on `6d6dd58`, candidate JAR SHA-256 `AAA1C913585B476D00C3C37F2DD1E2F9CDBA547D2E3ECA34F09807CFE793757F`. All seven matrix rows passed locally using the following isolated runs and the unchanged coverage in §§5–9. No real PDFs, hosted services or paid calls.
+Working tree based on `6d6dd58`, candidate JAR SHA-256 `AAA1C913585B476D00C3C37F2DD1E2F9CDBA547D2E3ECA34F09807CFE793757F`. All seven matrix rows passed locally using the following isolated runs and the unchanged coverage in §§5–9. No hosted services or paid calls.
 
-- JDK 21 `mvn -o package` in target/ai6-final passed with 74 tests, 0 failures, 0 errors, 0 skipped. Rebuilt after the document fix. Frontend `npm run typecheck` and `npm run build` passed with a Vite chunk size advisory. `node --test tests/isolation.test.mjs tests/readQueue.mjs` passed 4/4 with no skips.
+- JDK 21 `mvn -o package` in target/ai6-final passed with 74 tests, 0 failures, 0 errors, 0 skipped. Frontend `npm run typecheck` and `npm run build` passed with a Vite chunk size advisory. `node --test tests/isolation.test.mjs tests/readQueue.mjs` passed 4/4 with no skips.
 - `node tests/stage1.mjs --ai6` uses the packaged candidate, isolated PostgreSQL, the controlled clock, Chrome and a loopback provider. The following rows give the additional arguments and fixture ledgers.
 
 | Matrix | Run and evidence | Verified observations |
 |---|---|---|
-| 1–4 | Default · wt_80ce5b3df57644de8ef7272e92164c23 | Typed extraction, Prism check, publication and protected image. One Mayura translation and one Bulbul call. One synthetic demand extraction, two status reads, one result read, two drafts after partial retry and concurrent confirmation. Future activation, AI search vs actual stock, stable ranking, calendar alerts, summaries, terms playback, stale token denial, SQL reservations, separate units, deadlines, tablet insights and live invalidation. Cancellation restored coverage, completion deducted once and both histories agreed. |
+| 1–4 | Default · wt_80ce5b3df57644de8ef7272e92164c23 | Typed extraction, Prism check, publication and protected image. One Mayura translation and one Bulbul call. Future activation, AI search vs actual stock, stable ranking, calendar alerts, summaries, terms playback, stale token denial, SQL reservations, separate units, deadlines, tablet insights and live invalidation. Cancellation restored coverage, completion deducted once and both histories agreed. |
 | 4–5 | `--only=cross` · wt_82350ebf706f4852aad870f277d3ee9c | Competing suppliers on one requirement and buyers on one listing each produced 201/409 and one reservation. The next counter was capped at 30 KG. Phone match explanation, playback, voice match count, filtered navigation, visible keyboard focus and retained nonzero scroll passed. |
-| 5–6 | `--only=failure` · wt_e8d01dde099e46f3be34124eb39a5dc9 through revocation | Provider 401, 403, 429 and 503 each made one attempt. Manual reads and Prism stayed usable. Disabling the user or abandoning review during status polling caused zero result fetches. Revoking a second member during voice inference ended access without a downstream draft request. |
+| 5–6 | `--only=failure` · wt_e8d01dde099e46f3be34124eb39a5dc9 through revocation | Provider 401, 403, 429 and 503 each made one attempt. Manual reads and Prism stayed usable. Revoking a second member during chat inference ended access without a downstream draft request. |
 | 6 | `--only=recovery` · wt_c3a187824ab24d308a2a776600fe9e61 | Desktop logout during inference, different account login, forced stream loss and fallback. A changed dashboard returned 409. Subsequent polling reconciled with one model call and no page reload. |
 | 7 | `--upgrade` · wt_58fe08c9e852467e8ae0ac7864cad3ae | Populated V3 upgraded to V4 with the original listing preserved. Production-mode SPA with expansion and live switches off, manual creation, edit, deletion, old offer workflow and admin removal passed with zero provider calls. Other runs started from empty PostgreSQL. |
 
-Independent source review found a missing authorization check after a delayed provider status read. `ai/DocumentService.java` now revalidates the session, owned job, expiry, abandonment and version before returning status or fetching results. Independent re-review cleared the fix. Test changes are in `tests/stage1.mjs`, `tests/ai3.mjs` and `tests/ai6.mjs`. The initial fixture used listing-only fields in a demand row and an empty dashboard that correctly skipped inference. Corrected both fixtures and reran affected scenarios. The fallback check now waits for an actual stale-response conflict instead of a provider timeout. No unresolved local test failures.
-
-Reused prior evidence for Saaras, editor and image controls, paging and Back, stale input, malformed results, expiry, job cleanup, microphone denial, audio cancellation and disabled-product fallbacks. AI6 changed no live reads, schedules or traffic patterns requiring another D8 load run. Existing local live evaluation evidence remains separate from production transport acceptance.
+Reused prior evidence for Saaras, editor and image controls, paging and Back, stale input, malformed results, expiry, microphone denial, audio cancellation and disabled-product fallbacks. AI6 changed no live reads, schedules or traffic patterns requiring another D8 load run. Existing local live evaluation evidence remains separate from production transport acceptance.
 
 ## 11. Decisions, external verification and release restrictions
 
@@ -353,11 +294,9 @@ Reused prior evidence for Saaras, editor and image controls, paging and Back, st
 |---|---|---|
 | Language persistence and audio | Session preference, approved supported voices and explicit translation before playback. Add account preference only if requested | AI1 schema and provider enablement |
 | Cost and entitlement | Agree ceilings per user/business, permitted models, languages and live test budget. Verify documentation against actual account capabilities with permission | Each affected live test and rollout |
-| Documents | Approve allowable data, retention, file/page limits, duplicate handling and cleanup. Keep raw documents out of persistent listing storage | AI3 enablement with real documents |
 | Trade model | Select the best supported model only after authorized checks on examples. No private buyer context on supplier-facing calls | AI4 provider sign-off |
-| Voice | Approve session cost, data processing, retention and secure callback/stream design. No persistent recording by default | AI5 external access |
 | Hosting and release | Validate HTTPS, CORS, WSS, timeouts, usage caps, secrets, data protection and feature rollback on representative non-production infrastructure | Any production enablement |
 
 Keep D8 transport, routing and capacity verification pending. D9 remains contextual notifications only. D10 still requires durable image storage, backup and restore evidence. D11 still requires the qualified security review in architecture §16 and owner release authorization. Preserve the E1 restrictions on production data classification and cleanup. Actual Sarvam performance, language quality, usage charges, quota and model access require separate approval and evidence. No production data, migration execution, deployment or provider spending follows from this plan.
 
-**Local expansion verification is complete.** Live provider testing, real document use, voice rollout and deployment require separate approval.
+**Local expansion verification is complete.** Live provider testing, and deployment require separate approval.

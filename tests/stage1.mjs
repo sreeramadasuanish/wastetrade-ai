@@ -36,7 +36,7 @@ const e2=process.argv.includes('--e2');
 const upgrade=(e2||e7) && process.argv.includes('--upgrade');
 const loadMode=process.argv.find(x=>x.startsWith('--load='))?.slice(7);
 const dir = mkdtempSync(resolve('target/stage1-'));
-const offset = ai6 ? (allOff?117:process.argv.some(x=>['--only=failure','--only=recovery'].includes(x))?118:116) : ai5 ? (process.argv.includes('--only=browser') || process.argv.includes('--only=deadlines')?115:114) : ai4 ? (process.argv.includes('--only=browser')?113:112) : ai3 ? (process.argv.includes('--only=workflow') ? 111 : 110) : ai2 ? (process.argv.includes('--only=off') ? 109 : 108) : ai1 ? (process.argv.includes('--only=trade') ? 106 : process.argv.includes('--only=off') ? 107 : 105) : e7 && upgrade ? 101 : integrated ? (process.argv.includes('--races') ? 102 : process.argv.includes('--recovery') ? 103 : 100) : e6 ? 99 : e5 ? 98 : e4 ? 97 : e3 ? 96 : e2 ? (upgrade ? 95 : 94) : e1 ? 93 : loadMode ? (e7 && loadMode==='push' ? 104 : 1) : process.argv.includes('--stage8') ? Number(process.env.WT_STAGE8_PORT_OFFSET || 11) : process.argv.includes('--stage7') ? Number(process.env.WT_STAGE7_PORT_OFFSET || 2) : 0;
+const offset = ai6 ? (allOff?117:process.argv.some(x=>['--only=failure','--only=recovery'].includes(x))?118:116) : ai5 ? (process.argv.includes('--only=browser')?115:114) : ai4 ? (process.argv.includes('--only=browser')?113:112) : ai3 ? (process.argv.includes('--only=workflow') ? 111 : 110) : ai2 ? (process.argv.includes('--only=off') ? 109 : 108) : ai1 ? (process.argv.includes('--only=trade') ? 106 : process.argv.includes('--only=off') ? 107 : 105) : e7 && upgrade ? 101 : integrated ? (process.argv.includes('--races') ? 102 : process.argv.includes('--recovery') ? 103 : 100) : e6 ? 99 : e5 ? 98 : e4 ? 97 : e3 ? 96 : e2 ? (upgrade ? 95 : 94) : e1 ? 93 : loadMode ? (e7 && loadMode==='push' ? 104 : 1) : process.argv.includes('--stage8') ? Number(process.env.WT_STAGE8_PORT_OFFSET || 11) : process.argv.includes('--stage7') ? Number(process.env.WT_STAGE7_PORT_OFFSET || 2) : 0;
 const host = '127.0.0.1', port = String(55487+offset), api = 'http://' + host + ':'+(18087+offset), ui = 'http://' + host + ':'+(5173+offset);
 const db = 'wt_' + randomUUID().replaceAll('-', '');
 const root=privateRoot(dir);
@@ -83,7 +83,6 @@ if(ai1 || e3 || process.argv.includes('--stage3')){
     res.writeHead(provider.fail?503:200,{'content-type':'application/json'});
     res.end(JSON.stringify({choices:[{message:{content:'Fixture explanation'}}]}));
   });
-  if(ai5)aiFixture.attach(provider);
   provider.calls=0;
   await new Promise(resolve=>provider.listen(0,host,resolve));
 }
@@ -115,10 +114,9 @@ try {
     '--file.storage.local-root='+root,'--sarvam.api.base-url=http://127.0.0.1:'+(provider?.address().port??1)];
   if(ai1)commonServerArgs.push('--ai.speech.enabled=true','--ai.descriptions.enabled=true','--sarvam.api.read-timeout-ms='+(ai6?12000:2500));
   if(ai2)commonServerArgs.push('--ai.search.enabled=true','--ai.insights.enabled=true','--ai.discovery.calls-per-minute=100');
-  if(ai5 && !process.argv.includes('--text-only'))commonServerArgs.push('--ai.voice.enabled=true','--sarvam.voice.org=org','--sarvam.voice.workspace=workspace',
-    '--sarvam.voice.agent=agent','--sarvam.voice.key=fixture-voice-only','--sarvam.voice.runtime=http://127.0.0.1:'+provider.address().port+'/api/app-runtime');
+  if(ai5)commonServerArgs.push('--ai.chat.enabled=true','--ai.dictate.enabled=true');
   if(ai4)commonServerArgs.push('--ai.negotiation.enabled=true');
-  if(ai3 || ai4)commonServerArgs.push('--ai.check.enabled=true','--ai.documents.enabled=true','--ai.search.enabled=true','--ai.insights.enabled=true');
+  if(ai3 || ai4)commonServerArgs.push('--ai.check.enabled=true','--ai.search.enabled=true','--ai.insights.enabled=true');
   if(allOff)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!a.startsWith('--ai.')));
   if(productionUI)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!/^--(live|calendar)\.evaluation=/.test(a)));
   else if(pres6)commonServerArgs.splice(0,commonServerArgs.length,...commonServerArgs.filter(a=>!/^--(live\.evaluation|calendar\.evaluation|ai\.\w+\.enabled)=/.test(a)),'--spring.profiles.active=local');

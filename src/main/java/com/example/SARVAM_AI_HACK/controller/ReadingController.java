@@ -34,9 +34,7 @@ public class ReadingController {
         if (discovery.insightsEnabled()) options.put("insights",true);
         if (editors.dictation()) options.put("dictate",true);
         if (editors.checks()) options.put("check",true);
-        if (editors.documents()) options.put("documents",true);
         if (voice.enabled()) options.put("chat",true);
-        if (voice.microphoneEnabled()) options.put("voice",true);
         if (negotiations.enabled()) options.put("negotiation",true);
         return options;
     }

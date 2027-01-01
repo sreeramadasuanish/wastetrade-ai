@@ -26,24 +26,3 @@ export function revoke(id:string) {
 export function destination(path:string) {
   return /^\/(marketplace|listings|requirements|matches|offers|deals|profile|dashboard)(\/[0-9a-f-]{36})?(\?[a-zA-Z0-9_=&.-]+)?$/.test(path);
 }
-export async function capture(signal:AbortSignal,send:(data:ArrayBuffer)=>void) {
-  const audio=new AudioContext({sampleRate:16000});
-  let stream:MediaStream|undefined;
-  const stop=()=>{
-    stream?.getTracks().forEach(t=>t.stop());
-    if(audio.state!=='closed')void audio.close();
-  };
-  signal.addEventListener('abort',stop,{once:true});
-  try {
-    await audio.resume();
-    if(signal.aborted)return;
-    stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true}});
-    if(signal.aborted){stop();return;}
-    await audio.audioWorklet.addModule('/voice-capture.js');
-    if(signal.aborted)return;
-    const processor=new AudioWorkletNode(audio,'voice-capture');
-    processor.port.onmessage=e=>{if(!signal.aborted)send(e.data);};
-    audio.createMediaStreamSource(stream).connect(processor);
-    processor.connect(audio.destination);
-  } catch(error){stop();throw error;}
-}

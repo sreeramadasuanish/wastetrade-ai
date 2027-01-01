@@ -5,10 +5,8 @@ import { useToast } from '../context/ToastContext';
 import type { TextPreview } from '../components/TextAssist';
 import { ActionLink } from '../components/Button';
 import { useEditorRecovery } from '../components/EditorRecovery';
-import { useDecision } from '../context/DecisionDialog';
 import { obsolete } from '../services/readQueue';
 import { useLiveRead } from '../services/live';
-import { DocumentImport } from '../components/DocumentImport';
 import { NotesField } from '../components/NotesField';
 import { useCurrentView, useDraftGuard } from '../services/viewLifecycle';
 import { useLayoutEffect, useState, type FormEvent } from 'react';
@@ -165,8 +163,6 @@ export function RequirementFormPage() {
       (form.description.trim() || '') !== (saved.description ?? '')
     : false;
 
-  const [importBusy,setImportBusy] = useState(false);
-  const [importDirty,setImportDirty] = useState(false);
   const [notes, setNotes] = useState('');
   const [draftBusy, setDraftBusy] = useState(false);
   const [noteBusy, setNoteBusy] = useState(false);
@@ -174,7 +170,6 @@ export function RequirementFormPage() {
   const [draftPreview,setDraftPreview] = useState<TextPreview>();
   const pendingPreview = !!(notePreview || draftPreview);
   const audioBusy = draftBusy || noteBusy;
-  const ask = useDecision();
   useLayoutEffect(() => {
     if (saved?.id === id) return;
     setNotes('');
@@ -227,14 +222,14 @@ export function RequirementFormPage() {
 
   const blocked = saving || publishing || unavailable || !!remote || saved?.status === 'CLOSED' || (isEditing && saved?.id !== id);
   const businessDraft = !pendingPreview && changed && (!id || saved?.status === 'DRAFT') && !Object.keys(validate()).length;
-  const canKeep = dirty && !blocked && !importDirty && !audioBusy && !importBusy && recovery.ready;
-  const markSaved = useDraftGuard(dirty || audioBusy || importDirty || saving, {
+  const canKeep = dirty && !blocked && !audioBusy && recovery.ready;
+  const markSaved = useDraftGuard(dirty || audioBusy || saving, {
     busy: saving || publishing,
     editorState: JSON.stringify([id,form,notes,notePreview,draftPreview,saved?.updatedAt,businessDraft]),
     message: canKeep ? (businessDraft
       ? 'Save a business draft without publishing. Any AI drafting text stays private for 24 hours.'
       : 'Save these edits privately for 24 hours. No business record or published quantity will change.')
-      : 'Discard unsaved edits, including any document corrections? Saved records will remain.',
+      : 'Discard your unsaved changes? Nothing will be submitted.',
     discard: () => recovery.leave(false),
     save: !canKeep ? undefined : async () => {
       if (businessDraft) await handleSave();
@@ -245,13 +240,12 @@ export function RequirementFormPage() {
   async function handleSave(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     const leaving = !event;
-    if (leaving && (blocked || !recovery.ready || importBusy || audioBusy)) throw new Error('Review current changes before saving.');
+    if (leaving && (blocked || !recovery.ready || audioBusy)) throw new Error('Review current changes before saving.');
     if (unavailable || remote || saving || saved?.status === 'CLOSED' || (isEditing && saved?.id !== id)) return;
     setFormError(null);
     if (pendingPreview || audioBusy) {
       setFormError('Finish the AI request or review the text preview before saving.'); return;
     }
-    if (importBusy) {setFormError('Wait for the document request to finish or cancel it first.');return;}
     const errors = validate();
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -259,8 +253,6 @@ export function RequirementFormPage() {
       return;
     }
 
-    if (importDirty && !await ask({title:'Save the manual draft and leave this page?',
-      message:'Unsaved document corrections will be lost. Saved imports will remain.',confirm:'Save manual draft'})) return;
     setSaving(true);
     setFieldErrors({});
     try {
@@ -348,9 +340,6 @@ export function RequirementFormPage() {
 
       {recovery.banner}
       <fieldset className="min-w-0 space-y-6" disabled={!recovery.ready}>
-      {!isEditing && <fieldset disabled={saving} className="min-w-0">
-        <DocumentImport target="REQUIREMENT" onDirty={setImportDirty} onBusy={setImportBusy} />
-      </fieldset>}
       {loading && (
         <div role="status" className="flex items-center gap-2 py-8 text-sm text-secondary">
           <Loader2 className="h-5 w-5 animate-spin text-forest" aria-hidden="true" />

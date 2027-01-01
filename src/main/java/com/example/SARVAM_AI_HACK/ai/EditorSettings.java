@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
@@ -17,19 +16,10 @@ public class EditorSettings {
     private final SarvamProperties properties;
     public EditorSettings(SarvamProperties properties) { this.properties=properties; }
     @Value("${ai.check.enabled:false}") private boolean check;
-    @Value("${ai.documents.enabled:false}") private boolean upload;
     @Value("${sarvam.prism.model:sarvam-prism}") String prism;
-    @Value("${ai.documents.max-bytes:5242880}") int bytes;
-    @Value("${ai.documents.max-pages:10}") int pages;
-    @Value("${ai.documents.max-rows:20}") int rows;
-    @Value("${ai.documents.ttl:PT1H}") Duration ttl;
     @Value("${ai.dictate.enabled:false}") private boolean dictate;
     public boolean dictation() { return dictate && properties.isConfigured(); }
     public boolean checks() { return check && properties.isConfigured() && "sarvam-prism".equals(prism); }
-    public boolean documents() {
-        return upload && properties.isConfigured() && bytes>0 && bytes<=5242880 && pages>0 && pages<=10
-                && rows>0 && rows<=20 && ttl.toMinutes()>=1 && ttl.toMinutes()<=1440;
-    }
     static void require(boolean enabled) {
         if (!enabled) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE,"AI_UNAVAILABLE",
                 "This assistant is unavailable. You can continue manually.");

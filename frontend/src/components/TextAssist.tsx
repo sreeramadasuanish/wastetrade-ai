@@ -11,7 +11,7 @@ import { translateNote } from '../services/readingService';
 import { MAYURA_LANGUAGES } from '../types/ai';
 import { Button } from './Button';
 import { fieldInputClass } from './FormField';
-import { NotePlayback, originalLanguage } from './ReadingControls';
+import { NotePlayback, originalLanguage, translationTarget } from './ReadingControls';
 
 export type TextPreview={kind:'transcript'|'translation';text:string;language:string};
 export type PreviewProps={
@@ -39,12 +39,15 @@ export function TextAssist({value,change,draft=false,disabled=false,preview,setP
   const [spoken,setSpoken]=useState('unknown');
   const [from,setFrom]=useState('');
   const [to,setTo]=useState('');
+  const [originalTranscript,setOriginalTranscript]=useState<TextPreview>();
 
   const [busy,setBusy]=useState('');
   const [error,setError]=useState('');
-  const source=from || originalLanguage(value);
-  const target=to || language || (source==='en-IN'?'hi-IN':'en-IN');
-  const ambiguous=!from && /\p{Script=Devanagari}/u.test(value);
+  const transcript=preview?.kind==='transcript' ? preview : undefined;
+  const inputText=transcript?.text ?? value;
+  const source=transcript?.language || from || originalLanguage(value);
+  const target=to || translationTarget(source,language);
+  const ambiguous=!from && /\p{Script=Devanagari}/u.test(inputText);
   const applied=useRef('');
   const limit=draft?2000:4000;
   const transLimit=draft?1000:4000;
@@ -81,9 +84,10 @@ export function TextAssist({value,change,draft=false,disabled=false,preview,setP
   },[value,disabled]);
   useEffect(()=>{onBusy(!!busy);return ()=>onBusy(false);},[busy,onBusy]);
   useEffect(()=>{if(preview)result.current?.focus({preventScroll:true});},[!!preview]);
+  useEffect(()=>{if(!preview)setOriginalTranscript(undefined);},[preview]);
 
   async function request(file?:File) {
-    if (disabled || task.current || preview) return;
+    if (disabled || task.current || (preview && (file || !transcript))) return;
     setError('');
     if(file && (!file.size || file.size>maxBytes || !/^(audio\/(wav|x-wav|wave|mpeg|mp3|mp4|m4a|x-m4a|flac|x-flac|ogg|webm|aac)|video\/webm|application\/ogg)(;|$)/i.test(file.type))){
       setError('Choose a non-empty WAV, MP3, WebM, OGG, M4A, AAC or FLAC file up to 5 MB.');
@@ -104,13 +108,15 @@ export function TextAssist({value,change,draft=false,disabled=false,preview,setP
         setReview(cleaned);
         setSpelling('');setHeardAs('');
         setCorrection(false);setSpoken('unknown');
+        setTo('');
         setPreview({kind:'transcript',text:data.transcript,language:supported(data.languageCode)?data.languageCode:originalLanguage(data.transcript)});
       } else {
-        const payload={text:value.trim(),sourceLanguageCode:source,targetLanguageCode:target};
+        const payload={text:inputText.trim(),sourceLanguageCode:source,targetLanguageCode:target};
         const text=draft ? (await translateText(payload,controller.signal)).translatedText :
           await translateNote({...payload,viaEnglish:false},controller.signal);
         if(!current())return;
         if(!text?.trim())return setError('Translation was empty. Try again or keep your text.');
+        setOriginalTranscript(transcript);
         setPreview({kind:'translation',text,language:target});
 
       }
@@ -171,6 +177,16 @@ export function TextAssist({value,change,draft=false,disabled=false,preview,setP
     setTo('');
   }
 
+  const translationControls=(draft || descriptions) && !!inputText.trim() && <div className="flex flex-wrap items-end gap-2">
+    {(transcript || ambiguous || (!correction && error.includes('language'))) && <LanguageSelect label={ui("Check original language")} value={source}
+      change={v=>{cancel();setError('');if(transcript)setPreview({...transcript,language:v});else setFrom(v);}}/>}
+    <LanguageSelect label={ui("Translate to")} value={target} change={v=>{cancel();setTo(v);choose(v);setError('');}}/>
+    <Button variant="secondary" icon={<Languages size={16}/>} disabled={disabled || !!busy || inputText.length>transLimit || source===target}
+      onClick={()=>request()}>{ui("Translate")}</Button>
+    {inputText.length>transLimit && <p role="alert">{ui("Shorten the text to")} {transLimit.toLocaleString()} {ui("characters to translate.")}</p>}
+    {source===target && <p>{ui("Choose a different language for translation.")}</p>}
+  </div>;
+
   return <div className="min-w-0 space-y-2 text-sm">
     <div className="flex flex-wrap items-center gap-2">
       {!busy && !preview && <>
@@ -217,32 +233,27 @@ export function TextAssist({value,change,draft=false,disabled=false,preview,setP
     <span role="status" className={busy==='Recording…'?'font-medium text-error':''}>{busy}</span>
     {busy==='Recording…' && <span className="ml-2 tabular-nums">● 0:{String(seconds).padStart(2,'0')} / 0:30</span>}
     {error && <p role="alert" className="text-error">{ui(error)}</p>}
-    {(draft || descriptions) && !!value.trim() && !preview && <div className="flex flex-wrap items-end gap-2">
-      {(ambiguous || (!correction && error.includes('language'))) && <LanguageSelect label={ui("Check original language")} value={source}
-        change={v=>{cancel();setFrom(v);}}/>}
-      <LanguageSelect label={ui("Translate to")} value={target} change={v=>{cancel();setTo(v);choose(v);setError('');}}/>
-      <Button variant="secondary" icon={<Languages size={16}/>} disabled={disabled || !!busy || value.length>transLimit || source===target}
-        onClick={()=>request()}>{ui("Translate")}</Button>
-      {value.length>transLimit && <p role="alert">{ui("Shorten the text to")} {transLimit.toLocaleString()} {ui("characters to translate.")}</p>}
-      {source===target && <p>{ui("Choose a different language for translation.")}</p>}
-    </div>}
+    {!preview && translationControls}
     {preview && <div className="space-y-2 rounded-xl border border-border-subtle bg-canvas p-3">
       <label className="block font-medium">{preview.kind==='translation'?ui('Translation preview'):review && !review.degraded?ui('Dictation preview'):ui('Transcript preview')}
         <textarea ref={result} className={fieldInputClass+' mt-1'} rows={3} value={preview.text}
-          onChange={e=>setPreview({...preview,text:e.target.value})}/>
+          onChange={e=>{cancel();setError('');setPreview({...preview,text:e.target.value});}}/>
       </label>
+      {transcript && translationControls}
+      {preview.kind==='translation' && originalTranscript && <Button variant="secondary"
+        onClick={()=>{setError('');setPreview(originalTranscript);}}>{ui('Show original')}</Button>}
       {preview.kind==='transcript' && review && <div className="space-y-1 break-words">
         <p role="status">{review.degraded?ui('Cleanup unavailable. Showing the original transcript. '):''}{ui("Verify materials, quantities, prices, units and locations.")}</p>
         {!review.degraded && review.original!==preview.text && <details>
           <summary className="cursor-pointer font-medium">{ui("Compare original transcript")}</summary>
           <p className="whitespace-pre-wrap">{review.original}</p>
-          <Button variant="ghost" onClick={()=>setPreview({...preview,text:review.original})}>{ui("Use unpolished text")}</Button>
+          <Button variant="ghost" onClick={()=>{cancel();setPreview({...preview,text:review.original});}}>{ui("Use unpolished text")}</Button>
         </details>}
       </div>}
       <p className="text-xs text-secondary">{preview.text.length} / {limit} {ui("· Review before applying. Your original text is unchanged.")}</p>
       {preview.kind==='transcript' && preview.text.length<=limit && joined.length>limit && <p>{ui("Shorten the text to append it within the")} {limit} {ui("character limit.")}</p>}
       {preview.text.length>limit && <p role="alert">{ui("Shorten this preview before applying it.")}</p>}
-      <div className="flex flex-wrap gap-2">
+      {!busy && <div className="flex flex-wrap gap-2">
         {preview.kind==='transcript' && value.trim() && <Button disabled={disabled || !preview.text.trim() || joined.length>limit} onClick={()=>apply(true)}>{ui("Append")}</Button>}
         <Button disabled={disabled || !preview.text.trim() || preview.text.length>limit} onClick={()=>apply(false)}>
           {preview.kind==='translation'?ui('Use translation'):value.trim()?ui('Replace'):ui('Apply transcript')}
@@ -250,7 +261,7 @@ export function TextAssist({value,change,draft=false,disabled=false,preview,setP
         <Button variant="secondary" onClick={()=>setPreview(undefined)}>{ui("Keep original")}</Button>
         {preview.kind==='transcript' && <Button variant="ghost" onClick={()=>{setCorrection(true);setPreview(undefined);}}>{ui("Wrong language?")}</Button>}
         {!draft && <NotePlayback value={preview.text} language={preview.language} disabled={disabled}/>}
-      </div>
+      </div>}
     </div>}
   </div>;
 }

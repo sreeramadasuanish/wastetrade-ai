@@ -1,4 +1,4 @@
-// Match the Sarvam browser SDK's 30 ms mono LINEAR16 input at 16 kHz.
+// Collect 30 ms mono PCM frames for local WAV recordings.
 class VoiceCapture extends AudioWorkletProcessor {
   constructor() {
     super();

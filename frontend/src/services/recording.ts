@@ -1,6 +1,26 @@
-import {capture} from './voiceService';
+async function capture(signal:AbortSignal,send:(data:ArrayBuffer)=>void) {
+  const audio=new AudioContext({sampleRate:16000});
+  let stream:MediaStream|undefined;
+  const stop=()=>{
+    stream?.getTracks().forEach(t=>t.stop());
+    if(audio.state!=='closed')void audio.close();
+  };
+  signal.addEventListener('abort',stop,{once:true});
+  try {
+    await audio.resume();
+    if(signal.aborted)return;
+    stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true}});
+    if(signal.aborted){stop();return;}
+    await audio.audioWorklet.addModule('/voice-capture.js');
+    if(signal.aborted)return;
+    const processor=new AudioWorkletNode(audio,'voice-capture');
+    processor.port.onmessage=e=>{if(!signal.aborted)send(e.data);};
+    audio.createMediaStreamSource(stream).connect(processor);
+    processor.connect(audio.destination);
+  } catch(error){stop();throw error;}
+}
 
-// The same 16 kHz mono PCM frames as Voice Agents, wrapped in a standard WAV for Saaras.
+// Wrap 16 kHz mono samples in a WAV for recorded questions, dictation and notes.
 export async function startRecording(signal:AbortSignal, onLimit:()=>void) {
   const frames:ArrayBuffer[]=[];
   let bytes=0, audible=false;

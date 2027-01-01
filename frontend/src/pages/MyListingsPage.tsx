@@ -1,6 +1,5 @@
 import { translate as ui, useLanguage } from '../i18n/locale';
 import { useToast } from '../context/ToastContext';
-import { DocumentLink } from '../components/DocumentImport';
 import { InventoryHeading, ItemNotes } from '../components/InventorySummary';
 import { ActionLink } from '../components/Button';
 import { obsolete } from '../services/readQueue';
@@ -127,7 +126,6 @@ export function MyListingsPage() {
         description={ui("Manage published stock, drafts and listing history.")}
         action={
           <div className="flex flex-wrap gap-2">
-            <DocumentLink target="LISTING" />
             <ActionLink to="/listings/new" variant="primary"><Plus className="h-4 w-4" />{ui("Create listing")}</ActionLink>
           </div>
         }

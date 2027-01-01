@@ -162,26 +162,5 @@ export async function verify(fixture) {
     process.env.S1_CASES='listings,requirements,offers,availability';
     await (await import('./s1.mjs')).verify(fixture);
   });
-  await check('document',async()=>{
-    const {pdf}=await import('./ai3.mjs');
-    const p=await page('supplier','/listings/new?document=1');
-    const panel=p.getByRole('region',{name:'Document import'});
-    await panel.getByLabel('Material PDF').setInputFiles({
-      name:'private-original.pdf',mimeType:'application/pdf',buffer:pdf(['Copper 12 KG Pune','Second line'])});
-    await button(panel,'Extract materials').click();
-    await panel.getByLabel('Select row 1').check({timeout:18000});
-    const field=panel.locator('input[name=material]').first();
-    await field.fill('Document-only correction',{timeout:18000});
-    await panel.getByLabel('Select row 1').uncheck();
-    await dashboard(p);
-    await button(p,'Continue editing').waitFor();
-    assert.equal(await button(p,'Save draft & leave').count(),0);
-    await button(p,'Continue editing').click();
-    await panel.getByLabel('Select row 1').check();
-    assert.equal(await field.inputValue(),'Document-only correction');
-    await leave(p,false);
-    assert.equal(await get(),null);
-    assert.equal(sql('select count(*) from ai_document_receipts'),'0');
-  });
   assert.deepEqual(failures,[]);
 }

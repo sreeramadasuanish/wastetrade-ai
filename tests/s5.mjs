@@ -59,7 +59,6 @@ export async function verify({browser,ui,call,listing,tokens,publish,sql,passwor
         assert.equal(await button(box,'Translate').count()+await button(box,'Listen').count(),0);
         assert.equal(await button(p,'Search with AI').count(),0);
         assert.equal(await button(p,'AI Assistant').count(),1);
-        assert.equal(await button(p,'Start session').count(),0);
       }
       await p.keyboard.press('Escape');
       await button(p,'Filters').click();

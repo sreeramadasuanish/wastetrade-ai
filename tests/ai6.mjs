@@ -3,10 +3,9 @@ import {randomUUID} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {setTimeout as wait} from 'node:timers/promises';
 import {provider as reading} from './ai1.mjs';
-import {pdf,provider as editor} from './ai3.mjs';
+import {provider as editor} from './ai3.mjs';
 import {provider as negotiate} from './ai4.mjs';
 import {provider as voice} from './ai5.mjs';
-export {attach} from './ai5.mjs';
 
 const calls=[],errors=[];
 export const dictation={mode:'ok',count:0};
@@ -58,8 +57,7 @@ export async function provider(req,res){
         degraded:mode==='raw'?'timeout':null}));
       return;
     }
-    if(path.startsWith('/doc-ai/')||path==='/v2/systemone')return editor(replay,res);
-    if(path.startsWith('/api/app-runtime/'))return voice(replay,res);
+    if(path==='/v2/systemone')return editor(replay,res);
     if(path!=='/v2/chat/completions')return reading(replay,res);
     const {messages,model}=JSON.parse(raw);
     const [system,input]=messages.map(m=>m.content);
@@ -116,14 +114,6 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     const res=await fetch(root+'ai/speech',{method:'POST',headers:{...header(actor),'content-type':'application/json'},body:JSON.stringify(data)});
     assert.equal(res.status,200);assert.ok((await res.arrayBuffer()).byteLength>44);
   };
-  const upload=async actor=>{
-    const form=new FormData();
-    form.append('file',new Blob([pdf(['Copper 12 KG Pune','Second line'])],{type:'application/pdf'}),'private-original.pdf');
-    form.append('target','REQUIREMENT');form.append('requestId',randomUUID());
-    const res=await fetch(root+'ai/documents',{method:'POST',headers:header(actor),body:form});
-    assert.equal(res.status,202);
-    return 'ai/documents/'+(await res.json()).id;
-  };
   const enabled=await call('buyer','ai/capabilities');
   setTime('2028-02-28T11:00:00Z');
   assert.equal(sql("select count(*) from flyway_schema_history where version='4' and success"),'1');
@@ -138,7 +128,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     await p.getByText(/Chat is currently unavailable/).waitFor();
     await button(p,'Close assistant').click();
     await p.locator('#offer-quantity').fill('5');
-    for(const label of ['Suggest terms','Start session','Listen','Translate'])assert.equal(await button(p,label).count(),0);
+    for(const label of ['Suggest terms','Listen','Translate'])assert.equal(await button(p,label).count(),0);
     assert.equal(await p.evaluate(()=>performance.getEntriesByType('resource').filter(r=>r.name.endsWith('/api/v1/live')).length),0);
     await fit(p);
     await button(p,'Send offer').click();await p.waitForURL('**/offers/*');
@@ -157,7 +147,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     console.log('PASS production SPA, V5 upgrade, manual CRUD, offer, moderation, all switches and live off, zero provider requests');
     return;
   }
-  for(const flag of ['descriptions','speech','search','insights','check','documents','negotiation','voice'])assert.equal(enabled[flag],true);
+  for(const flag of ['descriptions','speech','search','insights','check','negotiation','chat'])assert.equal(enabled[flag],true);
   const check={target:'LISTING',material:'Copper',category:'METAL',description:'Sorted copper',fingerprint:randomUUID()};
   const listingData={...listing('Copper'),description:check.description};
   const disable=(actor,status)=>call('admin','admin/users/'+sql("select id from users where name='"+actor+"'"),{status},200,'PATCH');
@@ -173,21 +163,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
       assert.equal((await call('buyer','listings/'+l.id)).description,listingData.description);
     }
     assert.equal((await call('supplier','ai/consistency',check)).findings[0].code,'CONSISTENT');
-    const job=await upload('other');
-    assert.equal((await call('other',job)).state,'PROCESSING');
-    proceed=hold();
-    const pending=call('other',job,undefined,401);
-    await proceed(()=>disable('other','DISABLED'));
-    await pending;
-    assert.equal(calls.filter(s=>s.endsWith('/results')).length,0);
-    await disable('other','ACTIVE');
-    proceed=hold();
-    const abandoned=call('other',job,undefined,410);
-    await proceed(async()=>assert.equal((await fetch(root+job,{method:'DELETE',headers:header('other')})).status,204));
-    await abandoned;
-    assert.equal(calls.filter(s=>s.endsWith('/results')).length,0);
-    assert.equal(sql('select count(*) from ai_document_jobs where provider_ref is not null'),'0');
-    console.log('PASS provider 401/403/429/503, independent Prism access, delayed account revocation and abandoned job, zero result fetches');
+    console.log('PASS provider 401/403/429/503 and independent Prism access');
 
     const view=await open('member','/dashboard?view=supplier',1280);
     const launch=button(view,'AI Assistant');
@@ -203,7 +179,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
     assert.equal(calls.length,prior+1);
     assert.equal(await view.getByText('Review in editor').count(),0);
     await view.close();
-    console.log('PASS member stock, revoked voice session and no downstream draft call');
+    console.log('PASS member stock, revoked chat session and no downstream draft call');
     }
     const contact=await open('supplier','/dashboard?view=supplier',1280);
     proceed=hold();
@@ -332,27 +308,10 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
   assert.deepEqual(calls.slice(paid),['/translate','/text-to-speech']);
   assert.equal(saved.description,(await call('supplier','listings/'+l.id)).description);
   console.log('PASS typed extraction, Prism, publication, protected image, Mayura and Bulbul with one call each');
-  const start=calls.length;
-  const path=await upload('buyer');
-  await call('supplier',path,undefined,404);
-  assert.equal((await call('buyer',path)).state,'PROCESSING');
-  const output=await call('buyer',path);
-  const rows=output.rows.map(({key,fields})=>({key,fields}));
-  assert.equal(rows.length,2);
-  Object.assign(rows[0].fields,{requiredFrom:'2028-02-29',requiredBy:'2028-03-02'});
-  const confirm={requestId:randomUUID(),confirmed:true,rows};
-  const write=body=>call('buyer',path+'/drafts',body);
-  const first=await write(confirm);
-  assert.ok(first[0].draftId && first[1].error);
-  rows[1].fields={...rows[0].fields,material:'Wire'};
-  const retry={...confirm,requestId:randomUUID()};
-  const [second,replayed]=await Promise.all([write(retry),write(retry)]);
-  assert.deepEqual(second,replayed);assert.equal(second[0].draftId,first[0].draftId);
-  assert.ok(second[1].draftId);
-  assert.equal(sql("select count(*) from requirements where status='DRAFT'"),'2');
-  assert.equal(sql('select count(*) from ai_document_receipts'),'2');
-  assert.deepEqual(calls.slice(start).map(x=>x.split('/').pop()),['extract','status','status','results']);
-  const rp='requirements/'+first[0].draftId;
+  const demand=await call('buyer','requirements',{material:'Copper',category:'METAL',quantity:'12',
+    minimumQuality:'B',unit:'KG',minPrice:'10',maxPrice:'20',location:'Pune',description:'Sorted copper',
+    requiredFrom:'2028-02-29',requiredBy:'2028-03-02'},201);
+  const rp='requirements/'+demand.id;
   const r=await call('buyer',rp+'/publish',{confirmed:true});
   assert.equal(r.eligibility.window,'UPCOMING');
   assert.equal((await call('buyer','matches/eligible')).totalElements,0);
@@ -366,7 +325,7 @@ export async function verify({browser,ui,api,call,listing,tokens,publish,offer,i
   assert.deepEqual(results.items.map(x=>x.id),[l.id]);
   assert.deepEqual((await matches()).items,ranked.items);
   assert.equal((await call('buyer','live/calendar')).matches.length,1);
-  console.log('PASS two-row future requirement, one extraction, two polls, one result, partial retry, duplicate confirmation, clock activation, AI search, match and calendar');
+  console.log('PASS manual future requirement, clock activation, AI search, match and calendar');
   const pair={listingId:l.id,requirementId:r.id};
   const n='ai/negotiation/';
   const locale='en-IN';

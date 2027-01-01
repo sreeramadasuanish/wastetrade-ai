@@ -15,7 +15,7 @@ type Source='form'|'preview';
 type Sample={key:string; material:string; category:string; description?:string; delay:number};
 const pair=(material:string,category:string)=>JSON.stringify([material.trim().toLowerCase(),category]);
 
-// Only user edits, generation or selecting a PDF row enqueue work. Hydration never does.
+// Only user edits or generation enqueue work. Hydration never does.
 export function useConsistency(target:Target,recordId?:string,revision?:string|number){
   const {check}=useReading();
   const {user}=useAuth();

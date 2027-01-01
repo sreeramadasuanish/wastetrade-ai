@@ -1,6 +1,6 @@
 # WasteTrade AI — Application architecture
 
-This is the implementation reference for the local E7 application with [AI1 reading, AI2 discovery, AI3 editor assistance, AI4 negotiation, AI5 voice and AI6 integrated verification](WASTETRADE_AI_EXPANSION_PLAN.md). Where an earlier proposal differs from the current code, use the contracts below. Calendar and live behavior described here requires the evaluation configuration in §15. Production approval is outstanding.
+This is the implementation reference for the local E7 application with [AI1 reading, AI2 discovery, AI3 editor assistance, AI4 negotiation, AI5 chat and AI6 integrated verification](WASTETRADE_AI_EXPANSION_PLAN.md). Where an earlier proposal differs from the current code, use the contracts below. Calendar and live behavior described here requires the evaluation configuration in §15. Production approval is outstanding.
 
 ## 1. Purpose and boundaries
 
@@ -30,7 +30,7 @@ flowchart LR
     S -->|Image keys| FS[Private storage root]
     S -->|After commit| Live
     Live -->|Scoped invalidation| SPA
-    Sec --> AI[AiService, ReadingService, DiscoveryService, ConsistencyService, DocumentService and SarvamClient]
+    Sec --> AI[AiService, ReadingService, DiscoveryService, ConsistencyService and SarvamClient]
     AI -->|Server key only| P[Sarvam APIs]
     AI -->|Validate pair| S
 ```
@@ -58,12 +58,11 @@ The backend uses Java 21, Maven, Spring Boot 4.2.1, Web MVC, Spring Security, Be
     service/                             domain, queries, storage and synchronization
     ai/                                  AiService, SarvamClient, SarvamProperties,
                                          ReadingService, ReadingSettings, SpeechAudio,
-                                         ConsistencyService, EditorSettings, DocumentService,
-                                         DocumentRows, PdfReview
+                                         ConsistencyService, EditorSettings
     exception/                           domain errors and GlobalExceptionHandler
   src/main/resources/
     application.properties               process configuration
-    db/migration/                        V1 initial schema, V2 revision, V3 dates, V4 document review
+    db/migration/                        V1 through V6, including preserved legacy schema history
   src/test/java/com/example/SARVAM_AI_HACK/
                                          JUnit, service tests and test clock
   frontend/
@@ -127,7 +126,7 @@ The header and authentication pages offer eleven interface languages. English is
 
 ## 6. HTTP contract and backend modules
 
-All paths in this table are relative to `/api/v1`. Braces denote UUIDs. The root `GET /` is a separate service response. JSON is the default. Audio, PDF and image uploads use multipart. Image reads return bytes. Live uses an authenticated event stream.
+All paths in this table are relative to `/api/v1`. Braces denote UUIDs. The root `GET /` is a separate service response. JSON is the default. Audio and image uploads use multipart. Image reads return bytes. Live uses an authenticated event stream.
 
 | Controller | Methods and paths | Service responsibilities |
 |---|---|---|
@@ -143,10 +142,8 @@ All paths in this table are relative to `/api/v1`. Braces denote UUIDs. The root
 | Business report preview | GET /dashboard/reports?role=SUPPLIER&kind=INVENTORY | BusinessReports reads the authenticated business under repeatable read. Private, no-store JSON with exact decimal strings |
 | Smart dictation | POST /ai/dictate | Multipart audio and optional languageCode. DictationService returns cleaned text, original transcript, languageCode and degraded status |
 | Editor checks | POST /ai/consistency | Optional per-field findings for new drafts and editable owned records |
-| Document review | GET /ai/documents/limits, POST /ai/documents, GET /ai/documents?requestId=, GET or DELETE /ai/documents/{id} | Submit one PDF, target and request ID. HTTP 202 returns a local job. Resume by request ID or poll by job ID. DELETE abandons local review |
 | Conversational assistant | POST /ai/voice/sessions, DELETE /ai/voice/sessions/{id}, WebSocket /ai/voice/stream | Authenticated creation and owner-only revocation. Exact origin and short-lived single-use subprotocol ticket for the socket |
 | Negotiation assistance | POST /ai/negotiation/suggest, /ai/negotiation/summary, /ai/negotiation/review | Authenticated listing and optional own requirement, or participant offer reference. Review repeats the request with snapshot and summary query parameters. Return 204 on current context or 409 on conflict |
-| Import | POST /ai/documents/{id}/drafts | Confirm selected edited rows with a request ID. Return draft receipts and row errors |
 | AI discovery | POST /ai/marketplace/interpret, POST /ai/dashboard/insights | Authenticated read-only proposals and ranked dashboard facts. GET /ai/capabilities advertises search and insights independently |
 | Admin | GET /admin/stats, /admin/users, /admin/listings, PATCH /admin/users/{id}, POST /admin/listings/{id}/remove | AdminService enforces moderation with retained history |
 | AI | POST /ai/transcribe, /ai/translate, /ai/draft, /ai/explain | AiService validates input and responses and calls SarvamClient |
@@ -166,7 +163,7 @@ Flyway runs before Hibernate validation. The migrations in `src/main/resources/d
 | V1__initial_schema.sql | Six application tables, checks, foreign keys and lookup indexes |
 | V2__listing_revision.sql | Non-null listing revision with a zero default |
 | V3__business_dates.sql | Four nullable DATE columns and two inclusive order checks. Existing rows keep null bounds |
-| V4__document_review.sql | Temporary job metadata and per-row receipts. Existing trading rows remain unchanged |
+| V4__document_review.sql | Historical schema only. Keep the migration checksum and existing rows intact. |
 | V5__editor_recovery.sql | Private, time-limited form recovery |
 | V6__material_categories.sql | Expand both category checks without changing stored records or renaming PAPER |
 
@@ -194,7 +191,7 @@ erDiagram
 
 Each of the six original tables has `id uuid PRIMARY KEY` and `created_at timestamptz NOT NULL DEFAULT now()`. All except offers also have `updated_at timestamptz NOT NULL DEFAULT now()`. The application maintains update instants. All fields below are required unless marked **nullable**. A reference means a foreign key to the named table's id. Cascades are confined to AI3 metadata.
 
-`ai_document_jobs` stores a local UUID, user, business, unique request ID within that scope, target, page count, file and result digests, private provider reference, state, row count, version and timestamps. Expiry is indexed. `ai_document_receipts` uses (job_id, row_key) as its key with a confirmation ID, draft UUID and creation time. Deleting a user or business removes dependent jobs. Job deletion removes only receipts. Draft IDs have no foreign key so ordinary draft deletion remains available.
+Legacy tables `ai_document_jobs` and `ai_document_receipts` remain in PostgreSQL. The application no longer reads, writes or cleans them. Any retention or removal decision requires a separate migration and approval.
 
 | Table and entity | Additional columns |
 |---|---|
@@ -324,7 +321,6 @@ Only the server calls the provider. `SarvamProperties` defaults the base URL to 
 | /ai/speech | POST /text-to-speech | bulbul:v4-flash | Synthesize the selected description, verified match explanation or participant terms as validated WAV with private no-store caching |
 | /ai/marketplace/interpret | POST /v2/chat/completions | sarvam-105b | Bounded query, locale and current filters. Sparse JSON with reasoning disabled, up to 650 completion tokens. Empty optional values leave current filters unchanged |
 | /ai/consistency | POST /v2/systemone | sarvam-prism | Classify the material among supported categories and check description agreement when present |
-| /ai/documents | POST /doc-ai/v1/job/extract, GET /doc-ai/v1/job/{job_id}/status and /results | sarvam-vision-v1 | Basic extraction with a server-owned line item schema |
 | /ai/negotiation/suggest and /summary | POST /v2/chat/completions | sarvam-105b-conversations | Token Factory JSON selection over authorized anchors or revision comparisons |
 | /ai/dashboard/insights | POST /v2/chat/completions | sarvam-105b | Rank IDs constrained to the authorized fact set. The server owns their actions. JSON with reasoning disabled and up to 350 completion tokens. Reject truncated output before parsing and offer explicit retry |
 
@@ -348,19 +344,13 @@ DashboardService uses repeatable-read snapshots for the signed-in business. Supp
 
 Sarvam receives only the perspective, locale and a list of fact IDs, values and allowed actions. The model returns only up to four distinct IDs. The server validates each one against the snapshot, supplies English text and local destinations, rechecks the session and compares a fresh snapshot after the call. No transaction spans the provider request. GET /dashboard includes additive insightVersions for both perspectives when enabled. Existing live reads update those versions when facts or the business day change. The panel hides outdated figures until explicit regeneration. No query, prompt or insight table is needed.
 
-### AI3 consistency checks and document drafts
+### AI3 consistency checks
 
-When enabled, `useConsistency` checks listing and requirement editors on user changes to material or category after 750 ms of inactivity. Loading existing data, restoring a private copy and editing unrelated fields do not start requests. Manual checks send only material and category to [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism). Eligible generated previews and newly selected PDF rows can also compare generated notes. The active check follows an unchanged preview into the form, including while pending. A record, revision or session change invalidates old work.
+When enabled, `useConsistency` checks listing and requirement editors on user changes to material or category after 750 ms of inactivity. Loading existing data, restoring a private copy and editing unrelated fields do not start requests. Manual checks send only material and category to [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism). Eligible generated previews can also compare generated notes. The active check follows an unchanged preview into the form, including while pending. A record, revision or session change invalidates old work.
 
 The server checks ownership, editability and revision for existing records. Incomplete names with fewer than two letters need no provider call. The existing authenticated endpoint limits concurrent and duplicate requests and validates the model, choices, probabilities and confidence. A winning probability below 0.80 or insufficient evidence yields no hint.
 
 A mismatch can return an optional `suggestedCategory` from the eleven controlled material codes. A notes mismatch prompts manual review. Keep original dismisses the suggestion for that material and category in the current editor. Change to adjusts only the category in the form or preview. Applying fields, saving and publishing remain explicit. Failures leave editing and saving available. No check writes trading records.
-
-Import from PDF appears in both creation workflows and explains unavailable extraction while keeping manual entry available. After disclosure and explicit upload, Apache PDFBox 3.0.8 validates a static PDF before [Extract](https://docs.sarvam.ai/api-reference/doc-ai/job/extract) receives it. The parser checks encryption, structure, pages, active content, links, forms and attachments. WasteTrade stores no raw PDF or full extraction in persistent application storage. Confirm the provider's separate [retention policy](https://docs.sarvam.ai/doc-ai/api/document-intelligence/languages-formats-limits) and account terms before real use.
-
-A unique upload claim commits before network I/O. Uncertain submissions enter REVIEW without automatic resubmission. A minute sweep marks stranded submissions after two minutes and purges expired metadata. The browser keeps the scoped request ID for same-tab recovery. Polling backs off, pauses while hidden and stops after 24 attempts. Resume retrieves results and receipts after restart. Unsaved corrections stay in memory. Early cancellation retains the recovery ID. Ending a known review clears its provider reference locally. Upstream work may continue.
-
-Users select rows, check evidence and confidence where available, fill missing values and explicitly confirm. Missing start dates require a choice. Ambiguous units, currencies and dates need review. No second chat pass is used. Each row uses the original DTO validation and draft service inside a transaction that locks the job and records a receipt with the draft. Existing after-commit events refresh other views. Failed rows retain corrections. Each successful row opens in its ordinary editor for separate publication.
 
 ### AI4 negotiation assistant
 
@@ -372,21 +362,15 @@ Ephemeral previews are rechecked after inference, before application and before 
 
 ### AI5 conversational assistant
 
-Every authenticated page includes a floating AI Assistant dialog. The chat capability permits text with the standard Sarvam key and allowed origin. Record question uses Saaras for an editable transcript and explicit submission even when dedicated voice is enabled. Bulbul can speak the reply. Start voice chat requires separate Voice Agents credentials. Choose English or Hindi before opening a session. The conversation command streams 16 kHz mono PCM over one application socket across multiple questions. Speech events interrupt playback and a newer question supersedes unfinished work. Skip reply resumes listening. End voice chat stops streaming while keeping chat history in memory. Minimizing, backgrounding, timeouts, media handoff and termination release capture. Returning does not restart it.
+The floating assistant uses AI_CHAT_ENABLED and the backend Sarvam key. Users type or record a finite question, review the editable Saaras transcript, then submit it. Bulbul can speak the answer when enabled. Only submitted text reaches the chat socket. The shared microphone recorder stops on cancellation or dismissal.
 
 Spring authenticates the ticket request with the existing JWT. The browser offers `wt.voice` and a single-use opaque ticket in the WebSocket subprotocol header. The handshake checks the exact allowed origin and consumes the ticket within eight seconds. Never log the protocol header. Only `wt.voice` is negotiated. A user can have one in-memory session per instance. Session expiry is capped by JWT expiry. Idle timeout is 60 seconds. Account, role and business are rechecked during the session and before returning results. No transcript, audio or draft tables are added.
 
-The Java bridge follows the [Voice Agents protocol](https://docs.sarvam.ai/voice-agents/deploy/deploy-with-code) exposed by `@sarvam/voice-agents-sdk` 0.0.42. Each voice chat requests one signed URL with X-API-Key at `GET https://apps.sarvam.ai/api/app-runtime/orgs/{org}/workspaces/{workspace}/apps/{agent}/url?interaction_type=call`. A separate upstream socket uses an opaque identifier. After the socket opens, the bridge sends `client.action.interaction_start` and enables PCM streaming once the link is attached. It does not gate audio on `server.action.interaction_connected`. The dedicated AudioWorklet frames signed little-endian mono PCM at 16 kHz into 480 samples (960 bytes, 30 ms), including silence. The SDK uses the audio/wav label for raw LINEAR16. One virtual thread writes messages in order without holding the session lock during network waits. The queue holds up to 50 messages. Queue overflow or a two-second write timeout stops the stream. Text and binary JSON events share bounded parsing. Only user transcriptions feed the tools. The 105B request specifies a strict tool and argument schema. The server still rejects unsupported tools, unauthorized arguments and extra fields. Identical transcript events within two seconds are suppressed. Upstream bot audio, model URLs and tool requests have no authority. Neither signed URL nor provider credential reaches the browser. Configure an isolated agent without external actions. The original single-turn listen command remains compatible.
-
-VoiceTools directly routes explicit, unfiltered English requests for the signed-in business’s own records, including standalone “Current stock” and “Current inventory” transcripts. The same authorization checks and inventory services apply. Other questions use Sarvam 105B with the question and previous intent. The strict response schema constrains the tool and argument, and the backend revalidates both. The HELP intent links to scoped usage guidance. Server tools use AI2 marketplace filters and dashboard facts, owner inventory and demand, distinct matches, participant offers with optional AI4 summaries, and deals. Timestamped cards link to reviewed internal routes. Draft extraction returns an unsaved preview for transfer to the existing editor with separate confirmation before applying fields. Existing dirty navigation guards and save controls remain authoritative. Fixed English and Hindi summaries can be spoken by Bulbul. Detailed cards retain application terms and source text. No direct agent speech, remote callbacks, automatic writes or automatic reconnection. Market SSE remains independent.
+VoiceTools directly routes explicit, unfiltered English requests for the signed-in business’s own records, including standalone “Current stock” and “Current inventory” transcripts. The same authorization checks and inventory services apply. Other questions use Sarvam 105B with the question and previous intent. The strict response schema constrains the tool and argument, and the backend revalidates both. The HELP intent links to scoped usage guidance. Server tools use AI2 marketplace filters and dashboard facts, owner inventory and demand, distinct matches, participant offers with optional AI4 summaries, and deals. Timestamped cards link to reviewed internal routes. Draft extraction returns an unsaved preview for transfer to the existing editor with separate confirmation before applying fields. Existing dirty navigation guards and save controls remain authoritative. Fixed English and Hindi summaries can be spoken by Bulbul. Detailed cards retain application terms and source text. No remote callbacks, automatic writes or automatic reconnection. Market SSE remains independent.
 
 ### Additional Sarvam product workflows
 
 **Dictate verification.** The local Maven launch uses the existing SARVAM_API_KEY with SPRING_PROFILES_ACTIVE=local. Deployment stays opt-in. Six approved synthetic English clips returned HTTP 200 on dictate-v1-2026-11-11. The provider selects the snapshot. If a place or material is misheard, expand Help spell a place or material. The two optional fields are sent in the multipart body for that request, never populated from stored records. The backend validates the names, then sends [vocabulary](https://docs.sarvam.ai/api/api-guides-tutorials/dictate/how-to/custom-vocabulary) as one word with an optional sounds_like entry. The live tests corrected both Pun and pun to Pune. Check all figures and spelling before applying.
-
-**Voice setup.** In [Build → Agents](https://indus.sarvam.ai/samvaad/build/my-agents?ref=docs), create an action-free agent with English and Hindi and save a committed version. In [Deploy with code](https://indus.sarvam.ai/samvaad/deploy/with-code?ref=docs) → Agents SDK → Quickstart, select the agent and version. Map org_id, workspace_id and app_id to SARVAM_VOICE_ORG_ID, SARVAM_VOICE_WORKSPACE_ID and SARVAM_VOICE_AGENT_ID respectively. Use API keys on Deploy with code or [Settings → API Key](https://docs.sarvam.ai/voice-agents/settings/api-key) for SARVAM_VOICE_API_KEY. Use backend environment variables only. WasteTrade AI Assistant v1 was saved and selected in Quickstart. Its greeting variants and read-only instructions are configured without external tools. The four settings are present in the private IntelliJ Maven run configuration for spring-boot:run. Restart that configuration to load them. Keep credentials out of source, frontend settings and logs. No telephone number is needed for web sessions.
-
-**Stage 1 voice verification.** The earlier provider recording contained about 0.45 seconds of the user’s first question. Two subsequent live sessions returned the entire stock question, but neither produced a valid business answer through model classification. The last session returned “Current stock.” The capped test blocked classification and exited before synthesis. The shortened transcript is now covered locally. Live two-turn conversation, correct spoken replies and interruption remain unverified. Use text or Record question as fallbacks. See the [Stage 1 verification record](WASTETRADE_AI_FUNCTIONAL_IMPROVEMENTS.md#stage-1--integrated-verification-with-synthetic-data).
 
 **Smart dictation.** Notes and Create with AI share the existing media owner and preview on all four listing and requirement forms. [Dictate clips](https://docs.sarvam.ai/api-reference/dictate/clip) use the backend subscription key, multipart file, language_code and JSON style. The app caps audio at 5 MiB and recording at 30 seconds. Uploads must also meet the provider's 30-second limit. Automatic detection covers [23 language codes](https://docs.sarvam.ai/api/api-guides-tutorials/dictate/how-to/audio-and-languages). The manual selector uses existing app languages with od-IN mapped to or-IN for Dictate. A degraded response displays raw text. Users compare and edit before applying. Audio and the separate comparison copy stay out of recovery storage. Existing private recovery covers the editable preview. Numeric offer forms have no message field.
 
@@ -446,14 +430,11 @@ Use JDK 21, Maven or the wrapper, a compatible PostgreSQL server, Node.js and np
 | JWT_SECRET | Server-only signing material, minimum 32 UTF-8 bytes |
 | SARVAM_API_KEY | Server-only provider credential. Use a non-secret placeholder beginning with `placeholder` for unavailable-provider local work |
 | AI_DESCRIPTIONS_ENABLED, AI_SPEECH_ENABLED | Both default false. The existing AI panel is independent. A configured provider key is required |
-| AI_CHAT_ENABLED | Text sessions with the standard Sarvam key. Local profile defaults on. Otherwise follows ai.voice.enabled when unspecified. |
+| AI_CHAT_ENABLED | Authenticated assistant with optional spoken replies. Default off except local. Sessions are limited to 180 seconds and 20 turns. |
 | AI_DICTATE_ENABLED | Defaults off except local. Requires SARVAM_API_KEY with Dictate access. One pending request per user and 10 attempts per business per minute per instance, shared editor concurrency limit |
-| AI_VOICE_ENABLED, AI_VOICE_MAX_SECONDS | Default off, 180 seconds (15–600). Per instance, 32 pending or active sessions, 6 concurrent workers, 6 starts per business per minute, 20 turns and 6 microphone calls per session |
-| SARVAM_VOICE_ORG_ID, SARVAM_VOICE_WORKSPACE_ID, SARVAM_VOICE_AGENT_ID, SARVAM_VOICE_API_KEY | Server only. Requires configured SARVAM_API_KEY and exact allowed origins. Enable AI_SEARCH_ENABLED for marketplace interpretation, AI_SPEECH_ENABLED for playback and AI_NEGOTIATION_ENABLED for optional AI4 summaries |
 | AI_NEGOTIATION_ENABLED, SARVAM_NEGOTIATION_MODEL | Default false. Candidate sarvam-105b-conversations with sarvam-105b as a configurable alternative. Separate from the global chat model |
 | AI_NEGOTIATION_HISTORY_LIMIT, AI_NEGOTIATION_MAX_TOKENS | Defaults 12 revisions (2–30) and 256 tokens (64–1024). Each business gets 12 calls per minute per operation per instance |
-| AI_CHECK_ENABLED, AI_DOCUMENTS_ENABLED, SARVAM_PRISM_MODEL | Both switches default false. Prism defaults to sarvam-prism. Per API instance, four concurrent operations shared with AI4 and per-business minute limits of 20 checks, 4 upload attempts and 120 status requests |
-| AI_DOCUMENT_MAX_BYTES, AI_DOCUMENT_MAX_PAGES, AI_DOCUMENT_MAX_ROWS, AI_DOCUMENT_TTL | Local defaults of 5242880 bytes, 10 pages, 20 rows and PT1H. Review permissions, retention, quotas and hosting limits before real use |
+| AI_CHECK_ENABLED, SARVAM_PRISM_MODEL | Optional editor checks, on by default locally. Model defaults to sarvam-prism. |
 | AI_SEARCH_ENABLED, AI_INSIGHTS_ENABLED | Default false. Separate server switches for AI2 with the existing Sarvam chat model and server credential |
 | AI_DISCOVERY_CALLS_PER_MINUTE | Default 12 provider requests shared by both AI2 operations per business per minute per API instance, with four concurrent operations per instance |
 | SARVAM_TTS_MODEL, SARVAM_TTS_SPEAKER | Default bulbul:v4-flash and shubh_enhi_ads. Confirm voice access and language quality before enabling |
@@ -489,7 +470,7 @@ The intended Vercel root is `frontend`, build command `npm run build`, output `d
 These names were checked against the project configuration. Hosted values and network behavior have not been verified.
 
 - **Render** uses `DB_URL` (PostgreSQL JDBC URL), `DB_USER`, `DB_PASSWORD`, `JWT_SECRET` (at least 32 UTF-8 bytes), `SECURITY_CORS_ALLOWED_ORIGINS` (exact HTTPS frontend origins, comma-separated, no trailing slash) and `FILE_STORAGE_LOCAL_ROOT` (private persistent disk path). Honor Render's `PORT`. Do not enable the local Spring profile.
-- **Provider settings** stay on Render. Set `SARVAM_API_KEY` for provider features. Choose `AI_DESCRIPTIONS_ENABLED`, `AI_SPEECH_ENABLED`, `AI_SEARCH_ENABLED`, `AI_INSIGHTS_ENABLED`, `AI_CHECK_ENABLED`, `AI_DOCUMENTS_ENABLED`, `AI_NEGOTIATION_ENABLED`, `AI_DICTATE_ENABLED` and `AI_CHAT_ENABLED` individually. Set chat explicitly for text access independent of voice. Keep `AI_VOICE_ENABLED=false` pending genuine conversation verification. Dedicated voice additionally requires the four server-only Voice settings above.
+- **Provider settings** stay on Render. Set `SARVAM_API_KEY` for provider features. Choose `AI_DESCRIPTIONS_ENABLED`, `AI_SPEECH_ENABLED`, `AI_SEARCH_ENABLED`, `AI_INSIGHTS_ENABLED`, `AI_CHECK_ENABLED`, `AI_NEGOTIATION_ENABLED`, `AI_DICTATE_ENABLED` and `AI_CHAT_ENABLED` individually.
 - **Vercel** needs public `VITE_API_BASE_URL` set at build time to the HTTPS Render origin without `/api/v1`. Use `npm ci` in the frontend root. Interface languages require no provider configuration.
 - **Backend capabilities** use `LIVE_EVALUATION=true` and `CALENDAR_EVALUATION=true` on Render for the full experience. Test in staging first. Production reads `X-Market-Evaluation` on login and current-user requests. Missing capabilities leave the stream and calendar filters off. Calendar controls require both flags. Server date rules still apply if calendar alone is enabled. Preserve CORS exposure of both market headers, bearer authorization and unbuffered SSE. Route directly to the API. Verify reconnect and fallback after a restart and refresh existing sessions after changing settings.
 - Use the same-region [internal PostgreSQL endpoint](https://render.com/docs/postgresql-creating-connecting) when available. Format `DB_URL` as `jdbc:postgresql://<host>:<port>/<database>` with credentials supplied separately. A value for `SARVAM_API_KEY` is required by the properties file even when optional features are off. Keep server keys out of [Vite variables](https://vite.dev/guide/env-and-mode). Set the Vercel production variable before building and rebuild after changes.
@@ -506,9 +487,7 @@ The release review must address [script access to tokens in local storage](https
 
 ## 17. Verification and handoff
 
-**AI6 completed locally.** All eight features passed the [integrated matrix](WASTETRADE_AI_EXPANSION_PLAN.md#ai6-verification-results) with synthetic data and simulated providers. The final packaged backend passed 74 tests. Four isolation and queue checks, frontend typecheck, production build, clean and populated V4 databases, Chrome workflows and independent source review passed. No AI6 schema change. Production rollout remains unapproved. Live and calendar synchronization still require the evaluation configuration described in §15.
-
-Document status polling rechecks the active session, owner, business, expiry, abandonment and job version after the provider responds. A revoked or superseded review cannot proceed to fetch extracted rows from that status response.
+**AI6 completed locally.** The original expansion passed the [integrated matrix](WASTETRADE_AI_EXPANSION_PLAN.md#ai6-verification-results) with synthetic data and simulated providers. The final packaged backend passed 74 tests. Four isolation and queue checks, frontend typecheck, production build, clean and populated V4 databases, Chrome workflows and independent source review passed. No AI6 schema change. Production rollout remains unapproved. Live and calendar synchronization still require the evaluation configuration described in §15.
 
 ### How to reproduce local evidence
 
@@ -552,11 +531,11 @@ The Maven tests cover entities, DTOs, validation, JWT, exceptions, services and 
 
 AI2 local verification used the packaged candidate with a test clock, isolated PostgreSQL 18, Chrome and a simulated chat provider. All 70 Maven tests, frontend typecheck and build, and four AI2 groups passed across focused runs. The checks compared manual and assisted search across 53 eligible listings and verified dashboard authorization, mixed units, reservations, 52 distinct matches, stale results and manual fallback. See the [expansion tracker](WASTETRADE_AI_EXPANSION_PLAN.md) for fixture IDs and independent review. Actual Sarvam interpretation and ranking remain unverified.
 
-AI3 verification passed locally with simulated Prism and Extract responses. The executable JAR, 74 Maven tests, TypeScript and frontend build passed. Isolated PostgreSQL and Chrome checks covered clean and populated migration, duplicate protection, restart recovery and both import-to-publication journeys. The [expansion tracker](WASTETRADE_AI_EXPANSION_PLAN.md) records independent review and limits. Live extraction accuracy, Prism judgment and deployment capacity remain unverified.
+AI3 uses the same authenticated Prism endpoint for both editors. See the functional improvements tracker for current evidence.
 
 AI4 passed local packaging, 74 Maven tests, TypeScript, Vite, isolated PostgreSQL transaction checks, mobile and desktop Chrome workflows and focused independent review. Token Factory was simulated. Account access, live model performance, costs and hosting remain unverified. Keep the assistant disabled pending authorized evaluation.
 
-AI5 uses isolated PostgreSQL, Chrome and a loopback Voice Agents simulator for local checks. See [AI5 evidence](WASTETRADE_AI_EXPANSION_PLAN.md#9-ai5--conversational-voice-assistant). Keep dedicated Voice Agents disabled until the actual workspace, committed agent, languages, audio and transcript behavior, approved cost, retention, region, hosted WSS, microphone policy and proxy settings are verified. Multiple instances require shared revocation or approved session routing.
+AI5 checks use isolated PostgreSQL, Chrome, synthetic audio and local provider fixtures. Recorded questions and typed messages use the same chat gateway.
 
 Stage 2 reused 78 passing backend tests, JAR packaging and populated migration evidence. The final TypeScript and production builds passed. Two isolated runs of `node tests/stage1.mjs --ai6 --only=pres6 --production-ui` used `PRE_CASES=localized,discovery` and `PRE_CASES=production,live`. Chrome ran the minified frontend against the packaged API, PostgreSQL through V6, a test clock and loopback provider simulations. Translation caching, all six filter surfaces, multilingual discovery, capability gating, SSE, polling, trading and rollover passed. See the [functional improvements tracker](WASTETRADE_AI_FUNCTIONAL_IMPROVEMENTS.md) for limitations.
 

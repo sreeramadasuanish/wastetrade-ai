@@ -27,8 +27,6 @@ const messages = {
   profileUpdated: 'Your profile has been updated.',
   businessUpdated: 'Business details have been updated.',
   registered: 'Account created. Sign in to continue.',
-  pdfSaved: 'Selected PDF drafts saved.',
-  pdfPartial: 'Some PDF drafts saved. Review the remaining rows.',
   accountEnabled: 'Account activated.',
   accountDisabled: 'Account disabled.',
   listingRemoved: 'Listing removed from marketplace discovery.',

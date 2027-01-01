@@ -1,7 +1,6 @@
 import { translate as ui, useLanguage } from '../i18n/locale';
 import { useToast } from '../context/ToastContext';
 import { ActionLink } from '../components/Button';
-import { DocumentLink } from '../components/DocumentImport';
 import { ItemNotes, RequirementLinks, RequirementOverview } from '../components/InventorySummary';
 import { useAuth } from '../context/AuthContext';
 import { obsolete } from '../services/readQueue';
@@ -98,7 +97,6 @@ export function MyRequirementsPage() {
         description={ui("Manage the materials your business is looking to buy.")}
         action={
           <div className="flex flex-wrap gap-2">
-            <DocumentLink target="REQUIREMENT" />
             <ActionLink to="/requirements/new" variant="primary"><Plus className="h-4 w-4" />{ui("Create requirement")}</ActionLink>
           </div>
         }

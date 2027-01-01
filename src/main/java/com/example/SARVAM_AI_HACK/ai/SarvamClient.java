@@ -222,24 +222,6 @@ public class SarvamClient {
                 .body(request), "consistency", 32768);
     }
 
-    JsonNode extract(byte[] pdf, String schema) {
-        var body = new LinkedMultiValueMap<String,Object>();
-        body.add("file", new ByteArrayResource(pdf) {
-            @Override public String getFilename() { return "materials.pdf"; }
-        });
-        body.add("schema",schema);
-        body.add("output_format","json");
-        body.add("model","sarvam-vision-v1");
-        body.add("mode","basic");
-        return bounded(restClient.post().uri("/doc-ai/v1/job/extract")
-                .contentType(MediaType.MULTIPART_FORM_DATA).body(body), "document submission", 32768);
-    }
-
-    JsonNode document(String id, boolean results) {
-        return bounded(restClient.get().uri("/doc-ai/v1/job/{id}/" + (results ? "results" : "status"),id),
-                "document retrieval", results ? 1048576 : 65536);
-    }
-
     private JsonNode bounded(RestClient.RequestHeadersSpec<?> request, String operation, int limit) {
         ensureConfigured();
         String raw = execute(() -> request.header(API_KEY_HEADER,properties.key()).exchange((req,res) -> {

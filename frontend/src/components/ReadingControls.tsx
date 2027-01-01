@@ -29,6 +29,10 @@ export function originalLanguage(text:string) {
   return (scripts.find(([pattern])=>pattern.test(text))?.[1] ?? 'en')+'-IN';
 }
 
+export function translationTarget(source:string, preferred:string) {
+  return preferred && preferred!==source ? preferred : source==='en-IN'?'hi-IN':'en-IN';
+}
+
 const copyStyle='whitespace-pre-wrap break-words text-sm leading-relaxed text-ink [overflow-wrap:anywhere]';
 
 export function Description(props:DescriptionProps) {
@@ -150,7 +154,8 @@ function Reader({source,text,editor}: {source?:Source; text?:string; editor?:{va
   const {descriptions,speech,language,choose} = useReading();
   const [from,setFrom] = useState(()=>editor?.language || (text ? originalLanguage(text) : 'en-IN'));
 
-  const [to,setTo] = useState(()=>editor ? from : language || (text && descriptions && from==='en-IN' ? 'hi-IN' : 'en-IN'));
+  const [to,setTo] = useState(()=>editor ? from : text && descriptions
+    ? translationTarget(from,language) : language || 'en-IN');
   const [translation,setTranslation] = useState<Translation>();
   const [translated,setTranslated] = useState(false);
   const [working,setWorking] = useState(false);

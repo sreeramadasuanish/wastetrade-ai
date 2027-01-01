@@ -20,7 +20,6 @@ import static com.example.SARVAM_AI_HACK.ai.VoiceTools.JSON;
 @Component
 @RequiredArgsConstructor
 public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeInterceptor,SubProtocolCapable {
-    private final VoiceAgent agent;
     private final VoiceTools tools;
     private final SarvamProperties sarvam;
     @Value("${security.cors.allowed-origins}") private String allowed;
@@ -32,12 +31,11 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
     public String[] origins(){return Arrays.stream(allowed.split(",")).map(String::trim)
             .filter(x->x.startsWith("https://") || x.matches("http://(localhost|127[.]0[.]0[.]1)(:[0-9]+)?"))
             .filter(x->!x.contains("*")).toArray(String[]::new);}
-    @Value("${ai.chat.enabled:${ai.voice.enabled:false}}") private boolean chat;
+    @Value("${ai.chat.enabled:false}") private boolean chat;
     public boolean enabled(){
-        return (chat || agent.configured()) && agent.seconds>=15 && agent.seconds<=600 &&
+        return chat &&
                 sarvam.isConfigured() && origins().length>0;
     }
-    public boolean microphoneEnabled(){return enabled() && agent.configured();}
     @Override public List<String> getSubProtocols(){return List.of("wt.voice");}
 
     public synchronized Ticket create(Session session,String origin,String language){
@@ -49,7 +47,7 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
         long now=System.currentTimeMillis();
         starts.removeIf(t->t<now-60000);
         if(starts.size()>=6 || calls.size()>=32)
-            throw new DomainException(HttpStatus.TOO_MANY_REQUESTS,"VOICE_LIMIT","Voice capacity reached. Try again later.");
+            throw new DomainException(HttpStatus.TOO_MANY_REQUESTS,"VOICE_LIMIT","Chat capacity reached. Try again later.");
         if(calls.values().stream().anyMatch(c->c.owner.user().id().equals(session.user().id())))
             throw new ConflictException("End your existing assistant session first.");
         starts.add(now);
@@ -96,11 +94,6 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
     @Override protected void handleTextMessage(WebSocketSession ws,TextMessage msg){
         try{call(ws).command(msg.getPayload());}catch(RuntimeException bad){call(ws).stop();}
     }
-    @Override protected void handleBinaryMessage(WebSocketSession ws,BinaryMessage msg){
-        var bytes=new byte[msg.getPayloadLength()];
-        msg.getPayload().get(bytes);
-        call(ws).feed(bytes);
-    }
     @Override public void afterConnectionClosed(WebSocketSession ws,CloseStatus status){call(ws).stop();}
     @Override public void handleTransportError(WebSocketSession ws,Throwable error){call(ws).stop();}
 
@@ -112,17 +105,15 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
         final long handshake=System.currentTimeMillis()+8000;
         String ticket="t."+UUID.randomUUID();
         WebSocketSession ws;
-        VoiceAgent.Link link;
         VoiceTools.Intent previous;
-        long last=System.currentTimeMillis(),checked=last,started;
-        int turn,active,bytes,mics,questions;
-        boolean continuous;
-        boolean listening,closed,connected,speak;
+        long last=System.currentTimeMillis(),checked=last;
+        int turn,active;
+        boolean closed,speak;
         Thread work;
 
         Call(Session session,String origin,String language){
             this.owner=session;this.origin=origin;this.language=language;
-            var end=Instant.now().plusSeconds(agent.seconds);
+            var end=Instant.now().plusSeconds(180);
             expires=end.isBefore(session.expires())?end:session.expires();
         }
         boolean valid(){return !closed && enabled() && Instant.now().isBefore(expires);}
@@ -140,7 +131,6 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
         synchronized void check(){
             long now=System.currentTimeMillis();
             if(!valid() || (ws==null && now>handshake) || now-last>60000){stop();return;}
-            if(listening && (connected ? work==null && now-last>25000 : now-started>12000)) fail(active);
             if(now-checked>=5000){
                 checked=now;
                 try{tools.authorize(owner);}catch(RuntimeException e){stop();}
@@ -155,8 +145,7 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
         }
         void closeSocket(){try{if(ws!=null && ws.isOpen())ws.close();}catch(Exception ignored){}}
         void cancel(){
-            active=0;listening=false;connected=false;continuous=false;
-            if(link!=null){link.close();link=null;}
+            active=0;
             // A worker reporting its own failure must still be able to send the error frame.
             if(work!=null && work!=Thread.currentThread())work.interrupt();
             work=null;
@@ -188,52 +177,10 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
             speak=node.path("speak").asBoolean();
             if(action.equals("ask") && node.size()==4 && node.path("text").isString()){
                 ask(n,node.path("text").asString());
-            } else if((action.equals("listen") || action.equals("conversation")) && node.size()==3){
-                continuous=action.equals("conversation");
-                if(!microphoneEnabled() || ++mics>6){fail(n);return;}
-                started=last;listening=true;bytes=0;
-                run(n,()->{
-                    tools.authorize(owner);
-                    synchronized(this){if(active!=n || !valid())return;}
-                    var upstream=agent.connect(language,()->ready(n),()->speech(n),text->heard(n,text),()->lost(n));
-                    synchronized(this){
-                        if(active!=n || !listening || !valid())upstream.close();
-                        else {link=upstream;work=null;if(connected)send(Map.of("type","listen","id",n));}
-                    }
-                });
             } else stop();
         }
-        synchronized void ready(int n){
-            if(active!=n || !listening || connected)return;
-            connected=true;
-            if(link!=null)send(Map.of("type","listen","id",n));
-        }
-        synchronized void lost(int n){if(listening)fail(n);}
-        synchronized void speech(int n){
-            if(active==n && continuous && connected && bytes>0)
-                send(Map.of("type","interrupt","id",n));
-        }
-        synchronized void heard(int n,String text){
-            if(active!=n || !listening || !connected || bytes==0)return;
-            if(continuous){
-                if(work!=null)work.interrupt();
-                last=System.currentTimeMillis();
-            }else{
-                listening=false;connected=false;
-                if(link!=null){link.close();link=null;}
-            }
-            ask(n,text);
-        }
-        synchronized void feed(byte[] data){
-            if(!listening || !connected || link==null)return;
-            bytes+=data.length;
-            if(!valid() || data.length<2 || data.length%2!=0 || bytes>32000*(2+(System.currentTimeMillis()-started)/1000)){
-                stop();return;
-            }
-            try{link.audio(data);}catch(Exception error){fail(active);}
-        }
         void ask(int n,String text){
-            if(++questions>20 || text.isBlank() || text.length()>600 || text.chars().anyMatch(Character::isISOControl)){fail(n);return;}
+            if(text.isBlank() || text.length()>600 || text.chars().anyMatch(Character::isISOControl)){fail(n);return;}
             send(Map.of("type","processing","text",text,"id",n));
             var prior=previous;
             boolean withAudio=speak;
@@ -249,7 +196,7 @@ public class VoiceGateway extends AbstractWebSocketHandler implements HandshakeI
                     if(active!=n || !valid() || work!=Thread.currentThread())return;
                     previous=result.intent();
                     last=System.currentTimeMillis();
-                    if(!continuous)active=0;
+                    active=0;
                     work=null;
                     boolean audio=result.audio()!=null && result.audio().length<=2000000;
                     send(Map.of("type","answer","id",n,"answer",result.answer(),"audio",audio,"at",Instant.now()));

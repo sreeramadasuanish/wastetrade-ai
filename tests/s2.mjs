@@ -1,6 +1,5 @@
 // node tests/stage1.mjs --ai6 --only=s2 with an isolated packaged candidate
 import assert from 'node:assert/strict';
-import {pdf} from './ai3.mjs';
 
 export async function verify({browser,ui,call,listing,tokens,publish,sql}) {
   const errors=[];
@@ -142,43 +141,7 @@ export async function verify({browser,ui,call,listing,tokens,publish,sql}) {
       assert.equal(saved.status,'DRAFT');
       assert.equal(saved.description,empty);
     });
-    await check('pdf-'+kind,async()=>{
-      const p=await open(actor,'/'+kind+'/new?document=1',supply?390:1100);
-      const panel=p.getByRole('region',{name:'Document import'});
-      await p.fill(field('material'),'Manual material');
-      await panel.getByLabel('Material PDF').setInputFiles({name:'synthetic.pdf',mimeType:'application/pdf',buffer:pdf(['Copper','Second line'])});
-      await button(panel,'Extract materials').click();
-      await panel.getByLabel('Select row 1').check();
-      await panel.getByLabel('Select row 2').check();
-      assert.doesNotMatch(await panel.innerText(),/Missing description/);
-      const rows=panel.locator('fieldset');
-      await rows.first().locator('[name=description]').fill('');
-      const second=rows.nth(1);
-      const corrections={...input,description:long,[supply?'availableFrom':'requiredFrom']:'2025-01-01'};
-      for(const [key,value] of Object.entries(corrections)){
-        const el=second.locator('[name='+key+']');
-        if(await el.evaluate(e=>e.tagName)==='SELECT')await el.selectOption(value);
-        else await el.fill(value);
-      }
-      await button(p,'Import from PDF').click();
-      assert.equal(await p.inputValue(field('material')),'Manual material');
-      await button(p,'Import from PDF').click();
-      assert.equal(await second.locator('[name=description]').inputValue(),long);
-      await fits(p);
-      const count=()=>sql('select count(*) from '+kind);
-      const before=count();
-      await button(p,'Review selected drafts (2)').click();
-      assert.equal(count(),before);
-      await button(p,'Confirm and save drafts').click();
-      for(const [index,value] of [[1,empty],[2,long]]){
-        const href=await panel.getByRole('link',{name:'Open saved draft '+index}).getAttribute('href');
-        const row=await call(actor,kind+'/'+href.split('/')[2]);
-        assert.equal(row.status,'DRAFT');
-        assert.equal(row.description,value);
-      }
-      assert.equal(Number(count()),Number(before)+2);
-    });
   }
-  assert.equal(executed.length,groups?.length ?? 5);
+  assert.equal(executed.length,groups?.length ?? 3);
   assert.deepEqual(errors,[]);
 }

@@ -82,6 +82,17 @@ export async function verify(fixture){
         const transcript=notes.getByLabel('Transcript preview');
         await transcript.waitFor();
         assert.equal(await transcript.inputValue(),'రాగి');
+        assert.equal(await notes.getByLabel('Check original language').inputValue(),'te-IN');
+        await notes.getByLabel('Translate to').selectOption('en-IN');
+        const translating=p.waitForRequest(r=>r.url().endsWith('/ai/notes/translate'));
+        await btn(notes,'Translate').click();
+        assert.equal((await translating).postDataJSON().text,'రాగి');
+        await notes.getByLabel('Translation preview').waitFor();
+        assert.equal(await notes.getByLabel('Translation preview').inputValue(),'Translated copper');
+        assert.equal(await text.inputValue(),original);
+        await listen(notes);
+        await btn(notes,'Show original').click();
+        assert.equal(await transcript.inputValue(),'రాగి');
         await transcript.fill('Reviewed');
         await btn(notes,'Append').click();
         assert.equal(await text.inputValue(),original+'\nReviewed');
@@ -272,7 +283,6 @@ export async function verify(fixture){
     await btn(p,'Retry insights').click();
     await p.getByRole('region',{name:'AI dashboard insights'}).getByText(/100 KG/).first().waitFor();
     await btn(p,'AI Assistant').click();
-    assert.equal(await btn(p,'Start session').count(),0);
     const modal=p.getByRole('dialog',{name:'WasteTrade Assistant'});
     const q=modal.getByLabel('Ask a question');
     await q.fill('my stock');await q.press('Enter');
@@ -288,21 +298,13 @@ export async function verify(fixture){
       await btn(p,'Resume draft').waitFor({state:'hidden'});
       assert.equal(await p.inputValue('#lst-description'),recovery.content.fields.description);
     }
-    await btn(p,'Import from PDF').click();
-    const panel=p.getByRole('region',{name:'Document import'});
-    const {pdf}=await import('./ai3.mjs');
-    await panel.getByLabel('Material PDF').setInputFiles({name:'sample.pdf',mimeType:'application/pdf',buffer:pdf()});
-    await btn(panel,'Extract materials').click();
-    await panel.getByLabel('Select row 1').check();
-    await panel.getByText(/Source page 1/).first().waitFor();
-    if(recovery)assert.equal(await p.inputValue('#lst-description'),recovery.content.fields.description);
     await fit(p);
     assert.equal(sql("select count(*) from listings where material='Zinc'"),'1');
   });
   await group('assistant',async()=>{
     setTime('2028-02-28T10:00:00Z');
     const flags=await call('buyer','ai/capabilities');
-    assert.equal(flags.chat,true);assert.ok(!flags.voice);
+    assert.equal(flags.chat,true);
     const stock=await publish('supplier','listings',listing('Copper pipe'));
     const request=await publish('buyer','requirements',need);
     const p=await open('buyer','/dashboard?view=buyer',390);
@@ -324,14 +326,22 @@ export async function verify(fixture){
     await btn(modal,'Record question').click();
     await btn(modal,'Stop').waitFor();await p.waitForTimeout(1450);await btn(modal,'Stop').click();
     await p.waitForFunction(()=>document.querySelector('dialog[open] input[aria-label="Ask a question"]')?.value==='Copper');
-    assert.equal(await btn(modal,'Start session').count(),0);
     const ask=async(question,expected)=>{
       await modal.getByLabel('Ask a question').fill(question);
       await btn(modal,'Send').click();await modal.getByText(expected).first().waitFor();
       await modal.locator('input:enabled').waitFor();
     };
+    await p.evaluate(()=>{
+      window.playedReply=false;
+      const play=HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play=async function(){
+        await play.call(this);
+        if(this instanceof HTMLAudioElement && this.src.startsWith('blob:'))window.playedReply=true;
+      };
+    });
     await ask('How do I sell?',/In My Listings/);
-    assert.equal(await btn(modal,'Start voice chat').count(),0);
+    await p.waitForFunction(()=>window.playedReply);
+    await modal.locator('input:enabled').waitFor();
     const owned=await call('buyer','listings/mine');
     await ask('my stock',new RegExp('My listings '+owned.totalElements+'[.]'));
     assert.equal(await modal.getByText(/Copper pipe/).count(),0);
@@ -446,6 +456,11 @@ export async function verify(fixture){
         const ai=p.getByRole('group',{name:'Create with AI'});
         const desc=p.locator('#'+key+'-description');
         const smart=notes.getByRole('checkbox',{name:/Smart dictation/});
+        if(suffix==='new'){
+          const fresh=btn(p,'Start fresh');
+          await p.locator('#'+key+'-description:enabled').or(fresh).first().waitFor();
+          if(await fresh.isVisible())await fresh.click();
+        }
         await desc.fill('Private notes');
         await smart.check();
         const before=dictation.count;
@@ -573,9 +588,8 @@ export async function verify(fixture){
     await btn(modal,'Close assistant').click();
     await p.route('**/ai/capabilities',r=>r.fulfill({json:{descriptions:false,speech:false}}));
     for(const path of ['/listings/new','/requirements/new']){
-      await p.goto(ui+path);await btn(p,'Import from PDF').click();
+      await p.goto(ui+path);await p.getByRole('region',{name:'Notes tools'}).waitFor();
       assert.equal(await p.getByRole('checkbox',{name:/Smart dictation/}).count(),0);
-      await p.getByText(/PDF import is unavailable/).waitFor();
       await btn(p,'AI Assistant').click();await modal.getByText(/Chat is currently unavailable/).waitFor();
       await btn(modal,'Close assistant').click();
     }

@@ -1205,9 +1205,7 @@ without compromising its core trading engine.
 |---|---|
 | Bulbul | Multilingual spoken material and trade summaries |
 | Prism | AI-assisted listing and requirement consistency checks |
-| Document AI | Extract material data from industrial documents |
 | Token Factory | AI-assisted negotiation and offer analysis |
-| Voice Agents | Interactive multilingual marketplace assistant |
 
 ### Additional Improvements
 
